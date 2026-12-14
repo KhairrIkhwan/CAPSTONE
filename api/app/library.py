@@ -37,9 +37,10 @@ def extract(file):
 
 @router.get("/knowledge/documents")
 def articles(user: Actor, db: DB):
-    return db.scalars(
-        select(Source).where(Source.active).order_by(Source.created_at.desc())
-    ).all()
+    documents = select(Source).where(Source.active)
+    if user.role == "parent":
+        documents = documents.where(Source.scope == "family")
+    return db.scalars(documents.order_by(Source.created_at.desc())).all()
 
 
 @router.post("/knowledge/documents", status_code=201)

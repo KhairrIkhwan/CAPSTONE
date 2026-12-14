@@ -450,6 +450,17 @@ def test_knowledge_lifecycle():
     assert family.post(url, data=body).status_code == 403
     doc = admin.post(url, data=body).json()
     assert say(family, keyword).json()["citations"][0]["source"] == doc["id"]
+    from app.models import Source
+
+    with Session(engine) as db:
+        db.get(Source, doc["id"]).scope = "staff"
+        db.commit()
+    assert doc["id"] not in [item["id"] for item in family.get(url).json()]
+    assert doc["id"] in [item["id"] for item in admin.get(url).json()]
+    assert not say(family, keyword).json()["citations"]
+    with Session(engine) as db:
+        db.get(Source, doc["id"]).scope = "family"
+        db.commit()
     assert admin.delete(url + "/" + doc["id"]).is_success
     assert not say(family, keyword).json()["citations"]
 

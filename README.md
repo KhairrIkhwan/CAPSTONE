@@ -4,7 +4,7 @@
 
 EduFlow replaces manual tuition intake over messaging with a family portal and a shared English and Malay assistant. A parent can register several children, check live classes, choose a monthly package, review the server-calculated total and pay. A successful payment confirms the enrolment, updates the administrator's dashboard and notifies the family.
 
-[Watch the 44-second demo](docs/tuition-demo.webm) · [Administrator view](docs/admin.png) · [Testing and limitations](docs/portfolio.md)
+[Capstone report](docs/capstone.md) · [User guide](docs/guide.md) · [Watch the 44-second demo](docs/tuition-demo.webm) · [Administrator view](docs/admin.png) · [Testing and limitations](docs/portfolio.md)
 
 ![Parent portal with weekly lessons, children and payment records](docs/dashboard.png)
 
@@ -30,6 +30,10 @@ Open [the family portal](http://localhost:3000), [Swagger UI](http://localhost:3
 5. For manual enrolment, open **My children**, add a child and select **Enrol in classes**. For a cited answer ask “What is the refund policy?” Type /support followed by a question to reach the centre.
 
 ![Bilingual enrolment confirmation](docs/chat.png)
+
+## Present the project
+
+Open [the eight-slide presentation](docs/presentation.html) in a browser from a local checkout, keeping the images and video in the same directory. Navigate with the arrow keys. You can also serve the slides from the project root with `python3 -m http.server 8080 --bind 127.0.0.1 --directory docs` and visit [the slides](http://127.0.0.1:8080/presentation.html).
 
 ## Engineering
 

@@ -85,3 +85,40 @@ The assistant checks account identity on every request. One active draft is shar
 Pending and confirmed bookings occupy seats. A pending booking can transition to confirmed, cancelled, expired or payment failed. Unpaid holds without Checkout expire after 45 minutes. A generated Stripe session extends the deadline by 31 minutes to allow its minimum checkout window. A hosted hold waits for a signed Stripe event or an authoritative cancellation to prevent premature release. Duplicate submission keys and provider events are checked separately.
 
 PostgreSQL transactions acquire row locks in a consistent order for bookings. Cached catalogue data expires after two minutes and uses a new Redis version on each edit. Seat counts are read from PostgreSQL and booking validation always uses live records. Redis also holds session identifiers, single-use refresh and linking secrets, rate limits and Telegram deduplication keys. Private student data is excluded from the knowledge index. Administrative monitoring displays activity metadata rather than raw family transcripts.
+
+## Booking lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Draft
+    Draft --> Draft: Supply or change details
+    Draft --> Review: Eligible selection
+    Review --> Draft: Terms change or code expires
+    Review --> Pending: Parent confirms and capacity check succeeds
+    Pending --> Cancelled: Parent cancels successfully
+    Pending --> Expired: Hold or hosted session expires
+    Pending --> Failed: Payment failure
+    Pending --> Confirmed: Verified paid event
+    Confirmed --> Completed: Staff closes teaching period
+```
+
+## Proposed Azure deployment
+
+```mermaid
+flowchart LR
+    Browser[Family or staff browser] -->|HTTPS| Web
+    Events[Stripe and Telegram] -->|HTTPS webhooks| Web
+    subgraph Azure
+        Web[Web container with public ingress] -->|Internal HTTPS| API[API container]
+        API --> Database[(Private PostgreSQL with pgvector)]
+        API --> Cache[(Private Redis)]
+        API --> Secrets[Key Vault references]
+        API --> Logs[Azure Monitor]
+        Registry[Container Registry] --> API
+        Registry --> Web
+    end
+    Actions[Approved GitHub workflow] -->|OIDC| Registry
+    API --> Providers[Configured identity, model, payment and messaging services]
+```
+
+The [operations manual](operations.md) describes setup, migration sequencing and rollback. This diagram describes the intended deployment. The local environment uses Compose and the cloud workflow targets preconfigured resources.

@@ -16,7 +16,7 @@ Use the standalone demo to show the parent dashboard, policy citation and multi-
 | Offline intent classification | 24 of 24 labelled examples |
 | Field extraction | 16 of 16 fields on four complete requests, covering name, year, subject set and plan |
 | Retrieval Recall@5 | 9 of 9 policy prompts retrieved the labelled source |
-| Local timing | p95 of 8.5 ms for nine retrieval calls, 21.2 ms for 30 authenticated class-list requests |
+| Local timing | Across two runs, retrieval p95 was 8.5 and 11.3 ms (9 calls per run). Class-list p95 was 21.2 and 31.2 ms (30 authenticated requests per run). |
 
 Reproduce the last four rows with api/evaluate.py and api/evaluation.json. The microbenchmark uses a local FastAPI test client, PostgreSQL, Redis, a small synthetic corpus and no external model. It uses the nearest-rank percentile. Five guides and up to five candidates make the recall task easy. The examples are regression checks, not independent evidence of production accuracy. The timings exclude the internet, Telegram, Checkout and any generative model. Stripe signatures were computed locally with a test secret. Telegram delivery used a mock. No payment credentials were needed.
 
