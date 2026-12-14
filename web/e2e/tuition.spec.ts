@@ -1,0 +1,75 @@
+import { test, expect, type Page } from "@playwright/test";
+async function newFamily(page: Page) {
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByText("Register as a parent").click();
+  await page.getByLabel("Full name").fill("Browser Parent");
+  await page
+    .getByLabel("Email", { exact: true })
+    .fill("browser" + Date.now() + "@example.org");
+  await page.getByLabel("Password").fill("ExamplePass_" + Date.now());
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByText(/Welcome back, Browser/)).toBeVisible();
+}
+test.beforeEach(async ({ page }) => {
+  if (process.env.TEST_API)
+    await page.route("**/api/**", (route) => {
+      const url = new URL(route.request().url());
+      return route.continue({
+        url: process.env.TEST_API + url.pathname + url.search,
+      });
+    });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText(/Welcome back, Nadia/)).toBeVisible();
+});
+test("Malay chat to payment, receipt, notification and admin dashboard", async ({
+  page,
+}) => {
+  await newFamily(page);
+  await page.getByText("Ask EduFlow AI").click();
+  await page.getByText(/Saya nak daftar Adam/).click();
+  await expect(page.getByText(/Cipta profil anak/)).toContainText("RM 120");
+  await page.getByText("Confirm booking").click();
+  await page.getByText("Continue to payment").click();
+  const ref = (
+    await page.getByRole("dialog").getByRole("heading").first().innerText()
+  ).split(" · ")[1];
+  await page.getByText(/Simulate payment ·/).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByLabel("Notifications").click();
+  await page.getByText(/Payment received/).click();
+  await expect(page.getByText("Download receipt")).toBeVisible();
+  await page.getByLabel("Close", { exact: true }).click();
+  await page.locator(".demo").click();
+  await page.getByRole("button", { name: "Admin", exact: true }).click();
+  await expect(page.getByText("Tuition overview")).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: ref })).toContainText(
+    "Confirmed",
+  );
+});
+test("manual enrolment without AI and cancellation", async ({ page }) => {
+  await newFamily(page);
+  await page.getByText("Add child", { exact: true }).click();
+  await page.getByLabel("Child’s name").fill("Maya");
+  await page.getByText("Save profile").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByText("Enrol in classes").click();
+  await page.getByText("Mathematics", { exact: false }).first().click();
+  await page.getByText(/Basic/).first().click();
+  await page.getByText("Review booking").click();
+  await page.getByText("Confirm and continue").click();
+  await page.getByText("Cancel reservation").click();
+  await page.getByText("Confirm cancellation").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("tbody")).toContainText("Cancelled");
+});
+test("mobile navigation and citations", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(() => document.body.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await page.getByLabel("Toggle sidebar").click();
+  await page.locator("nav").getByText("AI assistant").click();
+  await page.getByText("What is the refund policy?").click();
+  await expect(page.locator("summary").first()).toContainText("Refunds");
+  await page.getByRole("button", { name: "New chat" }).click();
+});

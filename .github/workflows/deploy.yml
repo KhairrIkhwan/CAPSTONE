@@ -1,0 +1,46 @@
+name: Deploy to Azure Container Apps
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: environment
+        required: true
+        description: Azure deployment environment
+permissions:
+  contents: read
+  id-token: write
+concurrency: azure-eduflow
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      REGISTRY: ${{ vars.ACR_NAME }}
+      WEB: ${{ vars.WEB_APP }}
+      API: ${{ vars.API_APP }}
+      API_URL: ${{ vars.API_INTERNAL_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Build revision images and update preconfigured services
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GROUP:?}" "${REGISTRY:?}" "${WEB:?}" "${API:?}" "${API_URL:?}"
+          az acr login --name "$REGISTRY"
+          server=$(az acr show -n "$REGISTRY" --query loginServer -o tsv)
+          api="$server/eduflow-api:$GITHUB_SHA"
+          web="$server/eduflow-web:$GITHUB_SHA"
+          docker build -t "$api" api
+          docker build --build-arg API_INTERNAL_URL="$API_URL" -t "$web" web
+          docker push "$api"
+          docker push "$web"
+          az containerapp update -g "$GROUP" -n "$API" --image "$api" -o none
+          az containerapp update -g "$GROUP" -n "$WEB" --image "$web" -o none
+          host=$(az containerapp show -g "$GROUP" -n "$WEB" --query properties.configuration.ingress.fqdn -o tsv)
+          curl -fsS --retry-all-errors --retry 10 --retry-delay 8 "https://$host/api/health"

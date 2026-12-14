@@ -1,0 +1,781 @@
+"use client";
+import { useState, useEffect } from "react";
+import {
+  LayoutDashboard,
+  Users,
+  Files,
+  BookOpen,
+  Wallet,
+  Settings,
+  Sparkles,
+  Bell,
+  Plus,
+  ChevronsUpDown,
+  PanelLeft,
+  LogOut,
+  LibraryBig,
+  ChevronDown,
+  Menu,
+  FileText,
+  Check,
+  Clock3,
+  Layers,
+  ArrowRight,
+  RefreshCw,
+  CalendarDays,
+  Headphones,
+  Activity,
+  Shield,
+} from "lucide-react";
+import { Brand, Login } from "@/components/account";
+import { Family, Overview, Records, Avatar } from "@/components/dashboard";
+import { Catalogue, Students } from "@/components/catalogue";
+import {
+  Wizard,
+  Details,
+  ChildForm,
+  ArticleForm,
+  CatalogueForm,
+  Entry,
+} from "@/components/forms";
+import Assistant from "@/components/assistant";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import {
+  api,
+  date,
+  Config,
+  Data,
+  User,
+  Slot,
+  Child,
+  Article,
+  roles,
+} from "@/lib/data";
+
+export default function Page() {
+  const [config, setConfig] = useState<Config>(),
+    [user, setUser] = useState<User | null>(),
+    [data, setData] = useState<Data>(),
+    [articles, setArticles] = useState<Article[]>([]);
+  const [view, setView] = useState("Home"),
+    [modal, setModal] = useState(""),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
+    [busy, setBusy] = useState(false),
+    [collapse, setCollapse] = useState(false),
+    [mobile, setMobile] = useState(false);
+  const [reference, setReference] = useState(""),
+    [slot, setSlot] = useState<Slot>(),
+    [child, setChild] = useState<Child>(),
+    [article, setArticle] = useState<Article>(),
+    [kind, setKind] = useState(""),
+    [entry, setEntry] = useState<Entry>();
+  async function refresh() {
+    const [workspace, knowledge, me] = await Promise.all([
+      api<Data>("workspace"),
+      api<Article[]>("knowledge/documents"),
+      api<User>("auth/me"),
+    ]);
+    setData(workspace);
+    setArticles(knowledge);
+    setUser(me);
+  }
+  async function init() {
+    try {
+      const cfg = await api<Config>("config");
+      setConfig(cfg);
+      if (location.hash.startsWith("#verify=")) {
+        const code = location.hash.slice(8);
+        history.replaceState(null, "", "/");
+        await api("auth/verify", { code });
+      }
+      let account = await api<User>("auth/me").catch(() => null);
+      if (!account && cfg.demo && !localStorage.getItem("signed-out"))
+        account = await api<User>("auth/demo", {});
+      if (account) await refresh();
+      else setUser(null);
+      const params = new URLSearchParams(location.search);
+      const pay = params.get("pay") || params.get("success");
+      if (account && pay) {
+        setView("Payments");
+        show(pay);
+        window.history.replaceState(null, "", "/");
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  useEffect(() => {
+    init();
+  }, []);
+  useEffect(() => {
+    if (notice) {
+      const id = setTimeout(() => setNotice(""), 4000);
+      return () => clearTimeout(id);
+    }
+  }, [notice]);
+  useEffect(() => {
+    if (!user) return;
+    const sync = () => {
+      if (document.visibilityState === "visible" && !busy && !modal)
+        refresh().catch(() =>
+          setError("Unable to refresh. Reload to reconnect."),
+        );
+    };
+    const timer = setInterval(sync, 30000);
+    window.addEventListener("focus", sync);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", sync);
+    };
+  }, [user?.id, busy, modal]);
+  function open(title: string) {
+    setModal(title);
+    setMobile(false);
+    setError("");
+  }
+  function go(target: string) {
+    setView(target);
+    open("");
+    window.scrollTo(0, 0);
+  }
+  function show(ref: string) {
+    setReference(ref);
+    open("Booking · " + ref);
+  }
+  function edit(c?: Child) {
+    setChild(c);
+    open(c ? "Edit profile" : "Add child");
+  }
+  function enrol(c?: Child, s?: Slot) {
+    if (!data?.students.length) {
+      setNotice("Start by adding a child profile.");
+      edit();
+      return;
+    }
+    setChild(c);
+    setSlot(s);
+    open("Enrol in classes");
+  }
+  async function run(fn: () => Promise<unknown>, message = "") {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      await refresh();
+      open("");
+      setNotice(message);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function logout() {
+    try {
+      await api("auth/logout", {});
+    } finally {
+      localStorage.setItem("signed-out", "1");
+      location.replace("/");
+    }
+  }
+  if (!config || user === undefined || (user && !data))
+    return (
+      <main className="min-h-screen grid place-items-center">
+        <div>
+          <Brand />
+          {error ? (
+            <>
+              <p role="alert">{error}</p>
+              <Button onClick={() => location.reload()}>Retry</Button>
+            </>
+          ) : (
+            <p className="mt-4 animate-pulse">Loading workspace…</p>
+          )}
+        </div>
+      </main>
+    );
+  if (!user || !data)
+    return (
+      <Login
+        config={config}
+        complete={() => {
+          localStorage.removeItem("signed-out");
+          location.reload();
+        }}
+      />
+    );
+  const admin = user.role !== "parent",
+    superAdmin = user.role === "super_admin",
+    home = view === "Home";
+  const nav = [
+    ["Home", LayoutDashboard],
+    [admin ? "Students" : "My children", Users],
+    ["Catalogue", BookOpen],
+    ["Schedule", CalendarDays],
+    ["Enrolments", Files],
+    ["Payments", Wallet],
+    ["AI assistant", Sparkles],
+    ["Knowledge base", LibraryBig],
+    ["Support", Headphones],
+    ["Activity", Activity],
+    ["Accounts", Shield],
+  ] as const;
+  const pending = data.enrolments
+    .filter((e) => e.status === "PENDING_PAYMENT")
+    .map((e) => e.reference);
+  const selected = data.enrolments.find((e) => e.reference === reference);
+  const unread = data.notifications.filter((n) => !n.read);
+  const familyProps = {
+    data,
+    go,
+    show,
+    name: user.name.split(" ")[0],
+    edit,
+    enrol: () => enrol(),
+  };
+  return (
+    <div
+      className={
+        "shell " + (collapse ? "collapsed " : "") + (mobile ? "mobile" : "")
+      }
+    >
+      {mobile && (
+        <button
+          className="backdrop"
+          aria-label="Close menu"
+          onClick={() => setMobile(false)}
+        />
+      )}
+      <aside>
+        <Brand />
+        <nav>
+          {nav.map(([name, Icon], i) =>
+            (!admin && i > 7) ||
+            (admin && i === 3) ||
+            (!superAdmin && i === 10) ? null : (
+              <div key={name}>
+                {i === 0 && <small>{admin ? "Workspace" : "Family"}</small>}
+                {i === 6 && <small>Help & resources</small>}
+                <button
+                  title={name}
+                  onClick={() => go(name)}
+                  className={view === name ? "active" : ""}
+                >
+                  <Icon size={19} />
+                  <span>{name}</span>
+                  {name === "Payments" && pending.length > 0 && (
+                    <b>{pending.length}</b>
+                  )}
+                </button>
+              </div>
+            ),
+          )}
+        </nav>
+        <div className="grow" />
+        {config.demo && (
+          <button className="demo" onClick={() => open("Switch demo role")}>
+            <Layers size={19} />
+            <span>
+              Demo workspace<em>Switch role</em>
+            </span>
+            <ChevronsUpDown size={15} />
+          </button>
+        )}
+        <button title="Settings" onClick={() => open("Settings")}>
+          <Settings size={19} />
+          <span>Settings</span>
+        </button>
+        <button title="Sign out" onClick={logout}>
+          <LogOut size={18} />
+          <span>Sign out</span>
+        </button>
+      </aside>
+      <main>
+        <header>
+          <div className="flex gap-4 items-center">
+            <button
+              aria-label="Toggle sidebar"
+              onClick={() =>
+                window.innerWidth <= 850
+                  ? setMobile(!mobile)
+                  : setCollapse(!collapse)
+              }
+            >
+              <PanelLeft className="desktop-toggle" size={20} />
+              <Menu className="mobile-toggle" size={22} />
+            </button>
+            <span className="font-semibold text-ink">
+              {admin ? "Admin" : "Parent"} portal
+            </span>
+          </div>
+          <div className="flex items-center gap-5">
+            <span className="today">
+              <CalendarDays size={16} />
+              {new Date().toLocaleDateString("en-GB", {
+                weekday: "short",
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+                timeZone: "Asia/Kuala_Lumpur",
+              })}
+            </span>
+            <button
+              className="relative"
+              aria-label="Notifications"
+              onClick={() => {
+                open("Notifications");
+                if (unread.length)
+                  api("notifications/read", {})
+                    .then(refresh)
+                    .catch((e) => setError(e.message));
+              }}
+            >
+              <Bell size={20} />
+              {(unread.length > 0 ||
+                (admin && data.tickets.some((t) => !t.reply))) && (
+                <b className="dot" />
+              )}
+            </button>
+            <button className="account" onClick={() => open("Settings")}>
+              <Avatar name={user.name} />
+              <span>
+                {user.name}
+                <em>{roles[user.role]}</em>
+              </span>
+              <ChevronDown size={16} />
+            </button>
+          </div>
+        </header>
+        <div className="content">
+          {(!home || admin) && (
+            <div className="row heading">
+              <div>
+                <h1>{home ? "Tuition overview" : view}</h1>
+                {view === "Catalogue" && (
+                  <p>Weekly online lessons · Malaysia time (UTC+8)</p>
+                )}
+                {view === "AI assistant" && (
+                  <p>
+                    English and Bahasa Melayu · Shared with your linked Telegram
+                    account
+                  </p>
+                )}
+                {view === "Payments" && (
+                  <p>Open a record to pay or download your receipt.</p>
+                )}
+              </div>
+              {!admin && ["Catalogue", "Enrolments"].includes(view) && (
+                <Button onClick={() => enrol()}>
+                  <Plus size={18} />
+                  Enrol in classes
+                </Button>
+              )}
+              {["Students", "My children"].includes(view) && (
+                <Button onClick={() => edit()}>
+                  <Plus size={17} />
+                  Add child
+                </Button>
+              )}
+              {view === "Knowledge base" && admin && (
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      run(() => api("knowledge/reindex", {}), "Reindexed")
+                    }
+                  >
+                    Reindex
+                  </Button>
+                  <Button onClick={() => open("Add source")}>
+                    <Plus size={17} />
+                    Add source
+                  </Button>
+                </div>
+              )}
+              {(view === "Payments" || home) && (
+                <Button
+                  variant="outline"
+                  onClick={() => run(async () => {}, "Updated")}
+                >
+                  <RefreshCw size={16} />
+                  Refresh
+                </Button>
+              )}
+            </div>
+          )}
+          {error && !modal && <p role="alert">{error}</p>}
+          {home && admin && <Overview data={data} go={go} show={show} />}
+          {!admin && (home || view === "Schedule") && (
+            <Family {...familyProps} full={!home} />
+          )}
+          {(view === "Payments" || view === "Enrolments") && (
+            <Records
+              key={view}
+              data={data}
+              show={show}
+              pay={view === "Payments"}
+            />
+          )}
+          {["Students", "My children"].includes(view) && (
+            <Students data={data} admin={admin} edit={edit} enrol={enrol} />
+          )}
+          {view === "Catalogue" && (
+            <Catalogue
+              data={data}
+              admin={admin}
+              enrol={(s) => enrol(undefined, s)}
+              edit={(k, v) => {
+                setEntry(v);
+                setKind(k);
+                open(
+                  (v ? "Edit " : "New ") +
+                    (
+                      {
+                        Subjects: "subject",
+                        Classes: "class",
+                        Plans: "plan",
+                      } as Record<string, string>
+                    )[k],
+                );
+              }}
+            />
+          )}
+          {view === "Knowledge base" && (
+            <div className="cards">
+              {articles.map((a) => (
+                <button
+                  key={a.id}
+                  className="card stack p-6 text-left"
+                  onClick={() => {
+                    setArticle(a);
+                    open("Knowledge source");
+                  }}
+                >
+                  <FileText className="text-primary" />
+                  <h2>{a.title}</h2>
+                  <p className="line-clamp-3">{a.body}</p>
+                  <span className="link">
+                    Read source <ArrowRight size={15} />
+                  </span>
+                </button>
+              ))}
+              {!articles.length && <p>No published sources yet.</p>}
+            </div>
+          )}
+          {view === "AI assistant" && (
+            <Assistant
+              key={user.id}
+              config={config}
+              refresh={refresh}
+              staff={admin}
+              pay={show}
+              pending={pending}
+            />
+          )}
+          {view === "Activity" && admin && (
+            <>
+              <section className="card overflow-auto">
+                <h2 className="tabletitle">Assistant activity</h2>
+                <table>
+                  <thead>
+                    <tr>
+                      {[
+                        "Date",
+                        "Channel",
+                        "Action",
+                        "Sources",
+                        "Tokens",
+                        "Latency",
+                        "Reference",
+                      ].map((k) => (
+                        <th key={k}>{k}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.runs.map((r, i) => (
+                      <tr key={i}>
+                        <td>{date(r.created_at)}</td>
+                        <td>{r.channel}</td>
+                        <td>{r.mode}</td>
+                        <td>{r.citations}</td>
+                        <td>{r.tokens || "—"}</td>
+                        <td>{r.ms} ms</td>
+                        <td>{r.reference || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              <section className="card p-6">
+                <h2>Audit log</h2>
+                {data.events.map((e) => (
+                  <div key={e.id} className="border-b py-3 break-words">
+                    {e.reference} {e.description}
+                    <em>
+                      {data.users.find((u) => u.id === e.actor)?.name} ·{" "}
+                      {new Date(e.created_at).toLocaleString()}
+                    </em>
+                  </div>
+                ))}
+              </section>
+            </>
+          )}
+          {view === "Support" && admin && (
+            <section className="card p-6">
+              {!data.tickets.length && <p>No questions yet.</p>}
+              {data.tickets.map((t) => (
+                <div className="stack border-b py-4" key={t.id}>
+                  <b>{data.users.find((u) => u.id === t.owner)?.name}</b>
+                  {t.question}
+                  {t.reply ? (
+                    <p>{t.reply}</p>
+                  ) : (
+                    <form
+                      className="flex gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const message = new FormData(e.currentTarget).get(
+                          "reply",
+                        );
+                        run(
+                          () => api("tickets/" + t.id, { message }),
+                          "Reply sent to parent notifications",
+                        );
+                      }}
+                    >
+                      <input
+                        name="reply"
+                        required
+                        placeholder="Write a reply…"
+                      />
+                      <Button disabled={busy}>Reply</Button>
+                    </form>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
+          {view === "Accounts" && superAdmin && (
+            <section className="card p-6">
+              {data.users.map((u) => (
+                <div className="row border-b py-3 flex-wrap" key={u.id}>
+                  <div>
+                    {u.name}
+                    <em>
+                      {u.email} · {roles[u.role]}
+                    </em>
+                  </div>
+                  {u.role !== "super_admin" &&
+                    !u.email.endsWith("@demo.invalid") && (
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          const role = u.role === "admin" ? "parent" : "admin";
+                          if (
+                            confirm("Change " + u.email + " to " + role + "?")
+                          )
+                            run(
+                              () => api("users/" + u.id, { role }, "PATCH"),
+                              "Role updated",
+                            );
+                        }}
+                      >
+                        Make {u.role === "admin" ? "parent" : "admin"}
+                      </Button>
+                    )}
+                </div>
+              ))}
+            </section>
+          )}
+        </div>
+      </main>
+      {modal && (
+        <Dialog title={modal} close={() => !busy && open("")}>
+          <fieldset disabled={busy} className="min-w-0">
+            {modal === "Settings" && (
+              <div className="stack">
+                <h2>{user.name}</h2>
+                <p>
+                  {user.email} · {roles[user.role]}
+                </p>
+                <dl>
+                  <div className="row">
+                    <dt>Assistant</dt>
+                    <dd>{config.engine}</dd>
+                  </div>
+                  <div className="row">
+                    <dt>Payment provider</dt>
+                    <dd>
+                      {config.stripe
+                        ? "Stripe sandbox"
+                        : config.demo
+                          ? "Demo simulation"
+                          : "Unavailable"}
+                    </dd>
+                  </div>
+                  <div className="row">
+                    <dt>Telegram</dt>
+                    <dd>
+                      {user.telegram
+                        ? "Linked"
+                        : config.telegram
+                          ? "Available"
+                          : "Not configured"}
+                    </dd>
+                  </div>
+                </dl>
+                {config.telegram && (
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      run(async () => {
+                        const r = await api(
+                          "telegram",
+                          {},
+                          user.telegram ? "DELETE" : "POST",
+                        );
+                        if (r.url) window.location.assign(r.url);
+                      })
+                    }
+                  >
+                    {user.telegram ? "Unlink Telegram" : "Link Telegram"}
+                  </Button>
+                )}
+                {config.demo && (
+                  <>
+                    <p>
+                      Shared demonstration. Use fictional family records only.
+                    </p>
+                    <Button onClick={() => open("Switch demo role")}>
+                      Switch demo role
+                    </Button>
+                  </>
+                )}
+                <Button variant="outline" onClick={logout}>
+                  Sign out
+                </Button>
+              </div>
+            )}
+            {modal === "Switch demo role" && (
+              <div className="stack">
+                <p>
+                  Explore the same fictional records as a parent, administrator
+                  or super administrator.
+                </p>
+                {Object.entries(roles).map(([key, title]) => (
+                  <Button
+                    key={key}
+                    variant="outline"
+                    onClick={() =>
+                      run(async () => {
+                        await api("auth/demo?role=" + key, {});
+                        go("Home");
+                      })
+                    }
+                  >
+                    {title}
+                    {user.role === key && <Check size={16} />}
+                  </Button>
+                ))}
+              </div>
+            )}
+            {modal === "Enrol in classes" && (
+              <Wizard
+                data={data}
+                childId={child?.id}
+                slot={slot}
+                booked={async (ref) => {
+                  await refresh();
+                  show(ref);
+                }}
+              />
+            )}
+            {modal.startsWith("Booking") &&
+              (selected ? (
+                <Details item={selected} data={data} run={run} admin={admin} />
+              ) : (
+                <p>Booking unavailable. Check your family account.</p>
+              ))}
+            {["Add child", "Edit profile"].includes(modal) && (
+              <ChildForm data={data} admin={admin} item={child} run={run} />
+            )}
+            {/^(Edit|New) (class|plan|subject)$/.test(modal) && (
+              <CatalogueForm data={data} kind={kind} item={entry} run={run} />
+            )}
+            {modal === "Add source" && <ArticleForm run={run} />}
+            {modal === "Knowledge source" && article && (
+              <div className="stack">
+                <h2>{article.title}</h2>
+                <p className="whitespace-pre-wrap">{article.body}</p>
+                {admin && (
+                  <Button
+                    variant="outline"
+                    onClick={() => open("Remove source?")}
+                  >
+                    Remove source
+                  </Button>
+                )}
+              </div>
+            )}
+            {modal === "Remove source?" && article && (
+              <Button
+                variant="danger"
+                onClick={() =>
+                  run(
+                    () =>
+                      api(
+                        "knowledge/documents/" + article.id,
+                        undefined,
+                        "DELETE",
+                      ),
+                    "Removed source",
+                  )
+                }
+              >
+                Confirm removal
+              </Button>
+            )}
+            {modal === "Notifications" && (
+              <>
+                {admin && (
+                  <button className="result" onClick={() => go("Support")}>
+                    <Headphones size={17} />
+                    {data.tickets.filter((t) => !t.reply).length} open support
+                    requests
+                  </button>
+                )}
+                {data.notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    className="result"
+                    onClick={() => (n.reference ? show(n.reference) : open(""))}
+                  >
+                    <Clock3 size={17} />
+                    <span>
+                      {n.message}
+                      <em>{new Date(n.created_at).toLocaleString()}</em>
+                    </span>
+                  </button>
+                ))}
+                {!admin && !data.notifications.length && (
+                  <p>No activity yet.</p>
+                )}
+              </>
+            )}
+          </fieldset>
+          {busy && <p>Saving…</p>}
+          {error && <p role="alert">{error}</p>}
+        </Dialog>
+      )}
+      {notice && (
+        <div className="notice" role="status">
+          {notice}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,12 @@
+.git
+.env*
+.venv
+node_modules
+.next
+*.tsbuildinfo
+test-results
+playwright-report
+**/__pycache__
+.pytest_cache
+.ruff_cache
+*.zip

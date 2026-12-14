@@ -1,0 +1,33 @@
+name: Verify EduFlow
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Create isolated demo secrets
+        run: |
+          cp .env.example .env
+          sed -i "s/^SECRET_KEY=.*/SECRET_KEY=$(openssl rand -hex 32)/; s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 20)/" .env
+      - name: Build and start the stack
+        run: docker compose up --build --wait --wait-timeout 180
+      - name: PostgreSQL and Redis integration tests
+        run: docker compose run --rm --no-deps -v "$PWD/api/tests:/app/tests:ro" api python -m pytest -q -p no:cacheprovider
+      - name: Frontend and full browser journey
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - if: always()
+        run: docker compose down -v

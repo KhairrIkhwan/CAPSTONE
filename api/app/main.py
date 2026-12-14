@@ -1,0 +1,127 @@
+import asyncio
+import json
+import logging
+import os
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import assistant, auth, demo, integrations, library, payments, retrieval, tuition
+from .db import DB, cache, engine
+
+logger = logging.getLogger("uvicorn.error")
+demo_enabled = os.getenv("DEMO_MODE") == "true"
+
+
+@asynccontextmanager
+async def lifespan(app):
+    with Session(engine) as db:
+        if demo_enabled:
+            demo.seed(db)
+        elif db.scalar(select(auth.User).filter_by(email=demo.identities["admin"])):
+            raise RuntimeError(
+                "Demo data detected. Use a separate production database."
+            )
+    cache.ping()
+    cache.incr("catalogue_version")
+    task = asyncio.create_task(maintenance())
+    try:
+        yield
+    finally:
+        task.cancel()
+        engine.dispose()
+
+
+def sweep():
+    with Session(engine, expire_on_commit=False) as db:
+        payments.expire(db)
+        integrations.deliver(db)
+
+
+async def maintenance():
+    while True:
+        try:
+            await asyncio.to_thread(sweep)
+        except Exception:
+            logger.error(
+                "Tuition maintenance failed. Check Redis, PostgreSQL or Telegram connectivity."
+            )
+        await asyncio.sleep(20)
+
+
+app = FastAPI(
+    title="EduFlow AI",
+    lifespan=lifespan,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+    redoc_url=None,
+)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=auth.secret,
+    session_cookie="oidc_state",
+    https_only=auth.secure,
+    max_age=600,
+)
+for module in [auth, tuition, payments, library, integrations, assistant]:
+    app.include_router(module.router, prefix="/api/v1")
+
+
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    if request.method not in (
+        "GET",
+        "HEAD",
+        "OPTIONS",
+    ) and not request.url.path.startswith("/api/v1/webhooks/"):
+        if request.headers.get("x-eduflow") != "1":
+            return JSONResponse({"detail": "Missing request header"}, status_code=403)
+    start = time.perf_counter()
+    response = await call_next(request)
+    logger.info(
+        json.dumps(
+            dict(
+                method=request.method,
+                route=getattr(request.scope.get("route"), "path", "unknown"),
+                status=response.status_code,
+                ms=round((time.perf_counter() - start) * 1000),
+            )
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.get("/api/health")
+def health(db: DB):
+    db.execute(text("SELECT 1"))
+    return {"ok": cache.ping()}
+
+
+@app.get("/api/v1/config")
+def config():
+    return {
+        "demo": demo_enabled,
+        "oidc": auth.oidc_enabled,
+        "engine": retrieval.provider,
+        "stripe": tuition.stripe_enabled(),
+        "telegram": integrations.telegram,
+    }
+
+
+@app.post("/api/v1/auth/demo")
+def guest(db: DB, response: Response, role: str = "parent"):
+    if not demo_enabled:
+        raise HTTPException(404)
+    auth.throttle("new-demo", 30)
+    if role not in demo.identities:
+        raise HTTPException(403)
+    return auth.issue(
+        db.scalar(select(auth.User).filter_by(email=demo.identities[role])), response
+    )

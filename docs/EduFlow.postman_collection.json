@@ -1,0 +1,430 @@
+{
+  "info": {
+    "name": "EduFlow AI \u00b7 Disposable tuition demo",
+    "description": "Run on an isolated demo without provider credentials. Keep cookies enabled. These requests create a parent, child, booking and simulated payment.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    }
+  ],
+  "item": [
+    {
+      "name": "Use a new demo family",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/register",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"family-{{$guid}}@example.org\",\n  \"name\": \"Demo Guardian\",\n  \"password\": \"Demo-{{$guid}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List subjects",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/subjects",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List classes",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/classes",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List plans",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/plans",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List students",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/students",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Policy citation",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/chat/messages",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"question\": \"What is the refund policy?\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Request a quote",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/chat/messages",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"question\": \"Saya nak daftar Adam, Darjah 5, Matematik dan English, pakej Basic.\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set(\"confirmation\",pm.response.json().confirm)"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Confirm booking",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/chat/messages",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"question\": \"/confirm {{confirmation}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set(\"ref\",pm.response.json().reference)"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Checkout",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/payments/checkout",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reference\": \"{{ref}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Simulate demo payment",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/payments/{{ref}}/simulate",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Verify enrolment",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/enrolments/{{ref}}",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Confirmed\",()=>pm.expect(pm.response.json().status).to.eql(\"CONFIRMED\"))"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Parent notifications and payments",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/workspace",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Switch to admin",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/demo?role=admin",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Inspect dashboard",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/admin/dashboard",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sign out",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/logout",
+        "header": [
+          {
+            "key": "X-EduFlow",
+            "value": "1"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              ""
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+# Capstone evidence and remaining validation
+
+## Demonstration
+
+Use the standalone demo to show the parent dashboard, policy citation and multi-step registration. Ask for Adam's Year 5 Mathematics and English classes on Basic in Malay. Review the confirmed fields and change the plan before paying. Inspect the receipt, enrolment state and administrator view. Show a second attempt at an identical confirmation, then explain why the seat check and payment authority live on the server.
+
+[Mobile parent view](mobile.png) · [Parent dashboard](dashboard.png) · [Chat review](chat.png)
+
+## Results from the local build
+
+| Check | Observed result |
+| --- | --- |
+| Pytest | 10 passing tests including family isolation, final-seat concurrency, refresh rotation, signed Stripe fixtures, duplicate events, failure and expiry, revision, cancellation and Telegram linking |
+| Vitest | Schedule ordering in Malaysia time and interface formatting |
+| Playwright | Three passing journeys covering bilingual assistant checkout and admin visibility, manual enrolment and cancellation, and mobile knowledge retrieval |
+| Offline intent classification | 24 of 24 labelled examples |
+| Field extraction | 16 of 16 fields on four complete requests, covering name, year, subject set and plan |
+| Retrieval Recall@5 | 9 of 9 policy prompts retrieved the labelled source |
+| Local timing | p95 of 8.3 ms for nine retrieval calls, 74.1 ms for 30 authenticated class-list requests |
+
+Reproduce the last four rows with api/evaluate.py and api/evaluation.json. The microbenchmark uses a local FastAPI test client, PostgreSQL, Redis, a small synthetic corpus and no external model. It uses the nearest-rank percentile. Five guides and up to five candidates make the recall task easy. The examples are regression checks, not independent evidence of production accuracy. The timings exclude the internet, Telegram, Checkout and any generative model. Stripe signatures were computed locally with a test secret. Telegram delivery used a mock. No payment credentials were needed.
+
+## Stakeholder assessment
+
+Obtain permission before collecting observations. With the same anonymized intake cases, measure elapsed registration time, staff minutes, corrections, incomplete records and developer interventions in the current process and in EduFlow. Include incomplete attempts, report sample size and compare medians. Ask parents and administrators separately whether pricing, class selection and payment status are understandable. Record participant consent and sign-off. No company interviews, baseline measurements or time savings are claimed here.
+
+Before an institutional pilot, validate the actual tuition catalogue, guardian fields, seat-hold duration, retention, notifications, billing and refund rules. Test live sandbox delivery, provider outages and unusual bilingual messages with a held-out set. Measure generated answer groundedness, tool selection, token cost, end-to-end completion, latency under load and security results. These remain open alongside cloud provisioning and stakeholder acceptance.

@@ -1,0 +1,68 @@
+# EduFlow AI
+
+**AI-Powered Student Enrolment and Business Process Automation System Using Agentic AI and RAG**
+
+EduFlow replaces manual tuition intake over messaging with a family portal and a shared English and Malay assistant. A parent can register several children, check live classes, choose a monthly package, review the server-calculated total and pay. A successful payment confirms the enrolment, updates the administrator's dashboard and notifies the family.
+
+[Watch the 44-second demo](docs/tuition-demo.webm) · [Administrator view](docs/admin.png) · [Testing and limitations](docs/portfolio.md)
+
+![Parent portal with weekly lessons, children and payment records](docs/dashboard.png)
+
+## Run locally
+
+Install Python 3 and Docker Compose v2. From a fresh clone run
+
+```sh
+python3 setup.py
+docker compose up --build --wait
+```
+
+Open [the family portal](http://localhost:3000), [Swagger UI](http://localhost:3000/api/docs) or [the health check](http://localhost:3000/api/health). Stop the stack with `docker compose down`. The database volume persists. The setup script creates random local secrets and leaves existing configuration alone.
+
+**The default demo is a shared fictional workspace.** Anyone with access can switch roles. Keep it private, use synthetic information and never reuse a demo database for real families. With no provider keys, the bilingual rules, local pgvector search and payment simulator run offline. Demo payments do not contact Stripe. Live Stripe credentials are unsupported.
+
+## Try the capstone scenario
+
+1. Open **AI assistant** from the parent portal. Send “Saya nak daftar Adam, Darjah 5, Matematik dan English, pakej Basic.”
+2. Check Adam’s year, the Monday and Tuesday classes and the RM120 total. Change the plan or use /cancel to discard the draft. Confirm booking to create the child profile and hold seats for payment.
+3. Choose **Continue to payment**. In the offline demo select **Simulate payment**. With Stripe test credentials the button opens hosted Checkout. Only a verified signed paid event settles Stripe bookings.
+4. Inspect Notifications, Schedule and Payments. Open the payment to download a receipt. Use **Demo workspace → Admin** to see the same booking and occupancy. Admins manage the catalogue, support tickets and published sources. Super admins can also assign administrative access to eligible accounts.
+5. For manual enrolment, open **My children**, add a child and select **Enrol in classes**. For a cited answer ask “What is the refund policy?” Type /support followed by a question to reach the centre.
+
+![Bilingual enrolment confirmation](docs/chat.png)
+
+## Engineering
+
+| Component | Implementation |
+| --- | --- |
+| Portal | Next.js, React, TypeScript, Tailwind CSS and shadcn-style Radix components |
+| API | FastAPI modular monolith, Pydantic, SQLAlchemy, Alembic, PostgreSQL and Redis |
+| Agent | Shared LangGraph decision graph, durable conversation state, LangChain, optional OpenAI and Langflow |
+| Knowledge | Published PDF, Markdown and text guides, pgvector similarity, citations and staff escalation |
+| Identity | Parent, admin and super admin permissions, Argon2, rotating sessions, email verification and optional OIDC |
+| Channels | Web and linked private Telegram chats, polling or webhook |
+| Payments | Stripe sandbox, signed events, idempotent state changes, seat reservations and expiry |
+| Delivery | Docker Compose, GitHub Actions and an optional Azure Container Apps deployment workflow |
+
+- [Architecture, data model and assumptions](docs/architecture.md)
+- [Operations and external integrations](docs/operations.md)
+- [Testing, portfolio evidence and limitations](docs/portfolio.md)
+- [Postman collection](docs/EduFlow.postman_collection.json)
+
+## Verification
+
+Use a disposable demo database without external keys. Tests create synthetic records and modify the sample catalogue.
+
+```sh
+docker compose run --rm --no-deps -v "$PWD/api/tests:/app/tests:ro" api python -m pytest -q -p no:cacheprovider
+docker compose exec api alembic check
+docker compose exec api python evaluate.py
+cd web
+npm ci
+npm run check
+npm test
+npx playwright install chromium
+npm run e2e
+```
+
+The application is a standalone capstone implementation. Company integration, real operating policies, provider validation, institutional privacy review and production deployment require separate approval and configuration.

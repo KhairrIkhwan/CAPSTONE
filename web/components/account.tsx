@@ -1,0 +1,106 @@
+import { FormEvent, useState } from "react";
+import { GraduationCap } from "lucide-react";
+import { Button } from "./ui/button";
+import { api, Config, User } from "@/lib/data";
+export function Brand() {
+  return (
+    <div className="brand">
+      <span>
+        <GraduationCap size={26} strokeWidth={2.2} />
+      </span>
+      EduFlow<b>AI</b>
+    </div>
+  );
+}
+export function Login({
+  config,
+  complete,
+}: {
+  config: Config;
+  complete: (u: User) => void;
+}) {
+  const [register, setRegister] = useState(false),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  async function login(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api(
+        register ? "auth/register" : "auth/login",
+        Object.fromEntries(new FormData(e.currentTarget)),
+      );
+      if (result.verify) setError("Check your email for a verification link.");
+      else complete(result);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="min-h-screen grid place-items-center p-4">
+      <section className="card p-8 w-full max-w-[420px]">
+        <Brand />
+        <h1 className="mt-8 mb-5">
+          {register ? "Create parent account" : "Sign in"}
+        </h1>
+        <form onSubmit={login} className="stack">
+          {register && (
+            <label>
+              Full name
+              <input name="name" required maxLength={80} />
+            </label>
+          )}
+          <label>
+            Email
+            <input name="email" type="email" required />
+          </label>
+          <label>
+            Password
+            <input
+              name="password"
+              type="password"
+              minLength={8}
+              required
+              placeholder="At least 8 characters"
+            />
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <Button disabled={busy}>
+            {register ? "Create account" : "Sign in"}
+          </Button>
+          {config.oidc && (
+            <Button asChild variant="outline">
+              <a href="/api/auth/oidc">Single sign-on</a>
+            </Button>
+          )}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setRegister(!register);
+              setError("");
+            }}
+          >
+            {register ? "Already registered? Sign in" : "Register as a parent"}
+          </button>
+          {config.demo && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                api<User>("auth/demo", {})
+                  .then(complete)
+                  .catch((e) => setError(e.message))
+              }
+            >
+              Open demo workspace
+            </Button>
+          )}
+        </form>
+      </section>
+    </div>
+  );
+}
