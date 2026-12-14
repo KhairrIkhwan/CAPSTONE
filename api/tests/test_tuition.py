@@ -346,7 +346,168 @@ def test_cross_channel(monkeypatch):
     assert send("Matematik dan Sains pakej Basic", 2).is_success
     assert len(sent) == 2
     command = sent[-1][1][0]["callback_data"]
-    assert send(command, 3).is_success
+    acknowledgements = []
+
+    def acknowledge(url, json, timeout):
+        assert url.endswith("/answerCallbackQuery")
+        acknowledgements.append(json["callback_query_id"])
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(integrations.httpx, "post", acknowledge)
+    callback = {
+        "update_id": cid + 3,
+        "callback_query": {
+            "id": "action",
+            "data": command,
+            "from": {"id": cid},
+            "message": {"chat": {"type": "private", "id": cid}},
+        },
+    }
+    for _ in range(2):
+        assert c.post(
+            A + "webhooks/telegram",
+            headers={"x-telegram-bot-api-secret-token": secret},
+            json=callback,
+        ).is_success
+    assert acknowledgements == ["action"]
+    assert len(workspace(c)["enrolments"]) == 1
     assert workspace(c)["enrolments"][0]["status"] == "PENDING_PAYMENT"
     assert "/?pay=" in sent[-1][0]
+    ref = workspace(c)["enrolments"][0]["reference"]
+    assert c.post(A + "payments/" + ref + "/simulate").is_success
+    with Session(engine) as db:
+        integrations.deliver(db)
+    assert any(ref in msg and "Payment received" in msg for msg, _ in sent)
     assert c.delete(A + "telegram").is_success
+    assert send("/start " + code, 4).is_success
+    assert "expired" in sent[-1][0]
+
+
+def test_redis_outage_fails_closed(monkeypatch):
+    from redis.exceptions import ConnectionError
+
+    from app.db import cache
+
+    c = login()
+
+    def unavailable(*a, **kw):
+        raise ConnectionError("simulated")
+
+    monkeypatch.setattr(cache, "get", unavailable)
+    assert c.get(A + "workspace").status_code == 503
+
+
+def test_smtp_link_and_demo_guard(monkeypatch):
+    import smtplib
+
+    from app import main
+
+    monkeypatch.setattr(main, "demo_enabled", False)
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("SMTP_FROM", "test@example.org")
+    monkeypatch.setenv("SMTP_HOST", "test.invalid")
+    messages = []
+
+    class Mailbox:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def starttls(self):
+            pass
+
+        def send_message(self, msg):
+            messages.append(msg.get_content())
+
+    monkeypatch.setattr(smtplib, "SMTP", Mailbox)
+    c = TestClient(app, headers={"x-eduflow": "1"})
+    assert c.post(A + "auth/demo").status_code == 404
+    account = {
+        "email": secrets.token_hex(8) + "@example.com",
+        "name": "Guardian",
+        "password": secrets.token_hex(12),
+    }
+    assert c.post(A + "auth/register", json=account).json() == {"verify": True}
+    assert c.get(A + "workspace").status_code == 401
+    code = messages[0].split("#verify=")[1].strip()
+    assert c.post(A + "auth/verify", json={"code": code}).json()["role"] == "parent"
+    assert c.post(A + "auth/verify", json={"code": code}).status_code == 400
+    e = book(c)
+    assert c.post(A + "payments/" + e["reference"] + "/simulate").status_code == 403
+
+
+def test_knowledge_lifecycle():
+    admin = login("admin")
+    family = login()
+    keyword = secrets.token_hex(6)
+    body = {"title": "Synthetic test FAQ", "body": keyword + " tuition centre sample."}
+    url = A + "knowledge/documents"
+    assert family.post(url, data=body).status_code == 403
+    doc = admin.post(url, data=body).json()
+    assert say(family, keyword).json()["citations"][0]["source"] == doc["id"]
+    assert admin.delete(url + "/" + doc["id"]).is_success
+    assert not say(family, keyword).json()["citations"]
+
+
+def test_confirmation_rechecks_catalogue():
+    admin = login("admin")
+    c = login()
+    selected = choose(c)
+    plan = next(p for p in workspace(admin)["plans"] if p["id"] == selected["plan"])
+    patch = {k: plan[k] for k in ["name", "subjects", "price", "limit", "active"]}
+    url = A + "plans/" + plan["id"]
+    try:
+        assert admin.patch(url, json={**patch, "price": plan["price"] + 1}).is_success
+        assert c.post(A + "enrolments", json=selected).status_code == 409
+    finally:
+        assert admin.patch(url, json=patch).is_success
+
+
+def test_expired_and_malformed_confirmation(monkeypatch):
+    from app import assistant
+
+    c = login()
+    quote = say(c, "Register Isaac, Year 4, English, Basic").json()
+    assert say(c, "/confirm ❌").status_code == 409
+    monkeypatch.setattr(assistant, "now", lambda: now() + timedelta(minutes=6))
+    assert say(c, "/confirm " + quote["confirm"]).status_code == 409
+    assert not workspace(c)["enrolments"]
+    assert not workspace(c)["students"]
+
+
+def test_provider_timeout(monkeypatch):
+    from app import assistant, retrieval
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError("private provider error")
+
+    c = login()
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(assistant, "ChatOpenAI", timeout)
+    monkeypatch.setattr(retrieval, "ChatOpenAI", timeout)
+    monkeypatch.setattr(retrieval, "provider", "OpenAI")
+    response = say(c, "What is the refund policy?")
+    assert response.status_code == 502
+    assert "private provider error" not in response.text
+    assert say(c, "Daftar Adib, Darjah 4, Sains, Basic").json()["confirm"]
+    assert not workspace(c)["enrolments"]
+
+
+def test_db_unavailable(monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    c = login()
+
+    def outage(*args, **kwargs):
+        raise OperationalError(None, None, Exception("private storage error"))
+
+    monkeypatch.setattr(Session, "get", outage)
+    r = c.get(A + "workspace")
+    assert r.status_code == 503
+    assert "private storage error" not in r.text
+    assert r.headers["retry-after"] == "10"

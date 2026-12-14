@@ -10,13 +10,13 @@ Use the standalone demo to show the parent dashboard, policy citation and multi-
 
 | Check | Observed result |
 | --- | --- |
-| Pytest | 10 passing tests including family isolation, final-seat concurrency, refresh rotation, signed Stripe fixtures, duplicate events, failure and expiry, revision, cancellation and Telegram linking |
-| Vitest | Schedule ordering in Malaysia time and interface formatting |
+| Pytest | 17 passing tests including family isolation, final-seat concurrency, refresh rotation, signed Stripe fixtures, duplicate events, failure and expiry, revision, cancellation, Telegram callbacks, expired confirmations, stale terms, publication changes, simulated email verification and service outages |
+| Vitest | Two passing tests covering schedule ordering in Malaysia time and interface formatting |
 | Playwright | Three passing journeys covering bilingual assistant checkout and admin visibility, manual enrolment and cancellation, and mobile knowledge retrieval |
 | Offline intent classification | 24 of 24 labelled examples |
 | Field extraction | 16 of 16 fields on four complete requests, covering name, year, subject set and plan |
 | Retrieval Recall@5 | 9 of 9 policy prompts retrieved the labelled source |
-| Local timing | p95 of 8.3 ms for nine retrieval calls, 74.1 ms for 30 authenticated class-list requests |
+| Local timing | p95 of 8.5 ms for nine retrieval calls, 21.2 ms for 30 authenticated class-list requests |
 
 Reproduce the last four rows with api/evaluate.py and api/evaluation.json. The microbenchmark uses a local FastAPI test client, PostgreSQL, Redis, a small synthetic corpus and no external model. It uses the nearest-rank percentile. Five guides and up to five candidates make the recall task easy. The examples are regression checks, not independent evidence of production accuracy. The timings exclude the internet, Telegram, Checkout and any generative model. Stripe signatures were computed locally with a test secret. Telegram delivery used a mock. No payment credentials were needed.
 

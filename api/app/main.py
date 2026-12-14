@@ -7,7 +7,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -70,6 +72,17 @@ app.add_middleware(
 )
 for module in [auth, tuition, payments, library, integrations, assistant]:
     app.include_router(module.router, prefix="/api/v1")
+
+
+@app.exception_handler(RedisError)
+@app.exception_handler(OperationalError)
+async def unavailable(request, exc):
+    # Fail closed. In particular, never infer payment state or identity during outages.
+    return JSONResponse(
+        {"detail": "Storage temporarily unavailable. Please retry."},
+        status_code=503,
+        headers={"Retry-After": "10"},
+    )
 
 
 @app.middleware("http")

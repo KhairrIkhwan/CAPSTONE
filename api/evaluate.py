@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -78,3 +79,13 @@ print(
         indent=2,
     )
 )
+
+
+if "--check" in sys.argv:
+    for name, values, threshold in [
+        ("intent classification", intents, 0.90),
+        ("field extraction", fields, 0.95),
+        ("source recall", retrieval, 0.85),
+    ]:
+        if not values or sum(values) / len(values) < threshold:
+            raise SystemExit(f"Below regression threshold for {name}")

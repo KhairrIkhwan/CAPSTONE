@@ -44,6 +44,7 @@ Open [the family portal](http://localhost:3000), [Swagger UI](http://localhost:3
 | Payments | Stripe sandbox, signed events, idempotent state changes, seat reservations and expiry |
 | Delivery | Docker Compose, GitHub Actions and an optional Azure Container Apps deployment workflow |
 
+- [Langflow prototype](ai-prototypes/langflow/README.md)
 - [Architecture, data model and assumptions](docs/architecture.md)
 - [Operations and external integrations](docs/operations.md)
 - [Testing, portfolio evidence and limitations](docs/portfolio.md)

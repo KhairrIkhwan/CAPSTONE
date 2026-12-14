@@ -88,6 +88,17 @@ def process(update, db):
     seen = "update:" + str(update["update_id"])
     if not cache.set(seen, "1", ex=86400, nx=True):
         return {"ok": True}
+    if callback.get("id"):
+        # Acknowledge the button promptly, before potentially slow checkout work.
+        try:
+            httpx.post(
+                f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                json={"callback_query_id": callback["id"]},
+                timeout=3,
+            ).raise_for_status()
+        except httpx.HTTPError:
+            # An expired UI acknowledgement must not prevent a valid action.
+            pass
     user = db.scalar(select(User).filter_by(telegram_id=cid, enabled=True))
     reply = "Open Settings in EduFlow AI to link this private chat."
     if question.startswith("/start "):

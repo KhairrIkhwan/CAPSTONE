@@ -180,6 +180,26 @@ def extract(q, data, draft):
                 route = f.intent
             if f.name and f.name.lower() in lower and not name:
                 name = f.name
+            if f.plan and not plan:
+                plan = next(
+                    (
+                        p["id"]
+                        for p in data["plans"]
+                        if p["name"].casefold() == f.plan.casefold()
+                        and includes(lower, p["name"])
+                    ),
+                    None,
+                )
+            if f.subjects and not subjects:
+                subjects = [
+                    s["id"]
+                    for s in data["subjects"]
+                    if any(
+                        t.casefold() in (s["name"].casefold(), s["malay"].casefold())
+                        and includes(lower, t)
+                        for t in f.subjects
+                    )
+                ]
             if not year and 1 <= f.year <= 6 and str(f.year) in lower:
                 year = re.search(r"([1-6])", str(f.year))
         except Exception:
@@ -206,8 +226,12 @@ def route(ctx):
     ) or draft.get("ms", False)
     data = catalogue(ctx["db"])
     fields = {}
-    if lower.startswith("/confirm "):
+    if re.fullmatch(r"/confirm [A-Za-z0-9_-]{16,64}", q):
         action = "confirm"
+    elif lower.startswith("/confirm"):
+        raise HTTPException(
+            409, "Invalid confirmation. Use the latest confirmation button."
+        )
     elif lower in ["/cancel", "cancel", "batal", "batalkan"]:
         action = "cancel"
     elif lower in ["/start", "/help", "help", "bantuan"]:
@@ -354,7 +378,8 @@ def prepare(ctx):
         return reply(ctx, en, ms)
 
     family = students_for(db, user)
-    if not state.get("name"):
+    if not 2 <= len(state.get("name", "").strip()) <= 70:
+        state.pop("name", None)
         return prompt("name", "What is your child’s name?", "Siapakah nama anak anda?")
     matched = [s for s in family if s.name.casefold() == state["name"].casefold()]
     if len(matched) == 1 and "year" not in state:
@@ -472,7 +497,9 @@ def confirm(ctx):
     check(
         user.role == "parent"
         and state.get("code")
-        and secrets.compare_digest(state["code"], ctx["q"].split(" ", 1)[1])
+        and secrets.compare_digest(
+            state["code"].encode(), ctx["q"].split(" ", 1)[1].encode()
+        )
         and state["deadline"] > now().timestamp(),
         "Confirmation expired or changed. Review the details again.",
     )
