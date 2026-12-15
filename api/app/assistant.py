@@ -228,6 +228,9 @@ def route(ctx):
     fields = {}
     if re.fullmatch(r"/confirm [A-Za-z0-9_-]{16,64}", q):
         action = "confirm"
+    elif lower == "/review":
+        check(draft.get("code"), "No booking proposal to review.")
+        action = "register"
     elif lower.startswith("/confirm"):
         raise HTTPException(
             409, "Invalid confirmation. Use the latest confirmation button."
@@ -488,6 +491,7 @@ def prepare(ctx):
         + details
         + "\nSahkan dalam lima minit, ubah atau /cancel.",
         confirm=state["code"],
+        confirmation_deadline=state["deadline"],
     )
 
 
@@ -604,6 +608,9 @@ def history(user: Actor, db: DB):
         "confirm": chat.state.get("code")
         if chat.state.get("deadline", 0) > now().timestamp()
         else None,
+        "confirmation_deadline": chat.state.get("deadline"),
+        "confirmation_summary": chat.state.get("summary"),
+        "server_time": now().timestamp(),
     }
 
 
