@@ -127,7 +127,7 @@ def extract(q, data, draft):
     if name and any(name.lower() == s["name"].lower() for s in data["subjects"]):
         name = None
     if re.search(
-        r"\b(refund|policy|policies|polisi|bayaran balik|rules|absence|miss|tidak hadir|ganti|cancel policy|how do|how to|bagaimana|cara)\b",
+        r"\b(refund|policy|policies|polisi|bayaran balik|rules|absence|miss(?:es|ed|ing)?|tidak hadir|ganti|cancel policy|how do|how to|bagaimana|cara)\b",
         lower,
     ):
         route = "policy"
