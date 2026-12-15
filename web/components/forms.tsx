@@ -317,25 +317,35 @@ export function Details({
   const p = data.payments.find((p) => p.enrolment === e.id)!;
   const [action, setAction] = useState("");
   const path = "enrolments/" + e.reference + "/";
-  function receipt() {
-    const text = [
-      "EDUFLOW AI • TUITION RECEIPT",
-      "Test transaction • " + p.channel,
-      e.reference,
-      p.id,
-      date(p.paid_at!),
-      e.snapshot.name + " • Year " + e.snapshot.year,
-      ...e.snapshot.classes.map(
-        (c) => c.name + " " + days[c.day] + " " + c.start,
-      ),
-      e.snapshot.plan + " • One month",
-      "Paid " + money(p.amount),
-    ].join("\n");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    link.download = e.reference + "-receipt.txt";
-    link.click();
-    URL.revokeObjectURL(link.href);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptError, setReceiptError] = useState("");
+  async function receipt() {
+    if (receiptBusy) return;
+    setReceiptBusy(true);
+    setReceiptError("");
+    try {
+      const url = "/api/v1/" + path + "receipt";
+      let response = await fetch(url, { cache: "no-store" });
+      if (response.status === 401) {
+        await api("auth/refresh", {});
+        response = await fetch(url, { cache: "no-store" });
+      }
+      if (!response.ok || !response.headers.get("content-type")?.startsWith("application/pdf")) {
+        throw new Error("Receipt unavailable. Please try again.");
+      }
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = e.reference + "-receipt.pdf";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (error) {
+      setReceiptError(error instanceof Error ? error.message : "Receipt download failed.");
+    } finally {
+      setReceiptBusy(false);
+    }
   }
   return (
     <div className="stack">
@@ -344,12 +354,13 @@ export function Details({
         <em>{date(e.created_at)}</em>
       </div>
       <SummaryCard s={e.snapshot} />
-      {p.paid_at && (
-        <Button variant="outline" onClick={receipt}>
+      {p.status === "PAID" && p.paid_at && (
+        <Button variant="outline" onClick={receipt} disabled={receiptBusy}>
           <Download size={16} />
-          Download receipt
+          {receiptBusy ? "Downloading…" : "Download receipt"}
         </Button>
       )}
+      {receiptError && <p role="alert">{receiptError}</p>}
       {admin && e.status === "CONFIRMED" && !action && (
         <Button onClick={() => setAction("complete")}>
           Mark tuition completed

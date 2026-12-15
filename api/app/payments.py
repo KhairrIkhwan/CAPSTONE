@@ -2,13 +2,14 @@ import os
 from datetime import timedelta
 
 import stripe
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from .auth import Actor, User, origin
 from .db import DB, now
 from .models import Enrolment, Payment, PaymentEvent
+from .receipts import render_receipt
 from .tuition import (
     Parent,
     asdict,
@@ -77,6 +78,28 @@ class Checkout(BaseModel):
 def status(key: str, db: DB, user: Actor):
     p = mine(user, row(db, Payment, key))
     return {k: v for k, v in asdict(p).items() if k not in ("checkout", "url")}
+
+
+@router.get(
+    "/enrolments/{ref}/receipt",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+def receipt(ref: str, db: DB, user: Actor):
+    e = lookup(db, user, ref)
+    p = payment(db, e)
+    check(
+        p and p.status == "PAID" and p.paid_at and e.status in ("CONFIRMED", "COMPLETED"),
+        "Receipt available only after confirmed payment.",
+    )
+    return Response(
+        render_receipt(e, p),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{e.reference}-receipt.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 def start(db, user, ref):
