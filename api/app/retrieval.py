@@ -208,9 +208,7 @@ def rank_passages(rows, question, query, overview=False):
     hits = []
     for body, title, sid, d in rows:
         # Bilingual titles identify a single policy document.
-        title_topics = {
-            name for _, name in TOPICS if title.casefold().startswith(name)
-        }
+        title_topics = {name for _, name in TOPICS if title.casefold().startswith(name)}
         matched = wanted & title_topics
         body_terms = set(words(body))
         overlap = len(terms & body_terms)
