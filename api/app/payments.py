@@ -89,7 +89,10 @@ def receipt(ref: str, db: DB, user: Actor):
     e = lookup(db, user, ref)
     p = payment(db, e)
     check(
-        p and p.status == "PAID" and p.paid_at and e.status in ("CONFIRMED", "COMPLETED"),
+        p
+        and p.status == "PAID"
+        and p.paid_at
+        and e.status in ("CONFIRMED", "COMPLETED"),
         "Receipt available only after confirmed payment.",
     )
     return Response(

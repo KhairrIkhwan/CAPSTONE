@@ -99,9 +99,7 @@ def render_receipt(enrolment, payment):
                 pair("Tuition package", f"{snapshot['plan']} / One month"),
             ],
             [width * 0.32, width * 0.68],
-            [
-                ("LINEBELOW", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E5ED"))
-            ],
+            [("LINEBELOW", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E5ED"))],
         ),
         Spacer(1, 22),
         paragraph("Classes included", 13, True),
@@ -141,7 +139,11 @@ def render_receipt(enrolment, payment):
         ),
         Spacer(1, 18),
         paragraph("Thank you for choosing EduFlow AI.", 10, True),
-        paragraph("Computer-generated test receipt. No real funds were collected.", 9, color=MUTED),
+        paragraph(
+            "Computer-generated test receipt. No real funds were collected.",
+            9,
+            color=MUTED,
+        ),
     ]
     doc.build(story)
     return output.getvalue()

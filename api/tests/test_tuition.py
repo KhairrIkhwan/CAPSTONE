@@ -534,6 +534,7 @@ def test_db_unavailable(monkeypatch):
     assert "private storage error" not in r.text
     assert r.headers["retry-after"] == "10"
 
+
 def test_pdf_receipt_requires_settlement_and_ownership():
     c = login()
     e = book(c)
