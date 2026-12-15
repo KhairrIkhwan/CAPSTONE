@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { Sparkles, Plus, BookOpen, Send, ArrowRight } from "lucide-react";
-import { api, Config } from "@/lib/data";
+import { Sparkles, Plus, BookOpen, Send, ArrowRight, Clock } from "lucide-react";
+import { api, Config, Summary, days } from "@/lib/data";
 import { Button } from "./ui/button";
 type Message = {
   id: string;
@@ -27,21 +27,52 @@ export default function Assistant({
     [q, setQ] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [code, setCode] = useState("");
+    [code, setCode] = useState(""),
+    [summary, setSummary] = useState<Summary | null>(null),
+    [deadline, setDeadline] = useState<number | null>(null),
+    [clock, setClock] = useState(0);
+  const remaining = deadline === null ? 0 : Math.max(0, Math.ceil((deadline - clock) / 1000));
+  const expired = !!summary && (!code || remaining === 0);
+  const countdown = String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0");
   const end = useRef<HTMLDivElement>(null);
   async function load() {
     const h = await api("chat/conversations");
     setItems(h.messages);
     setCode(h.confirm || "");
+    setSummary(h.confirmation_summary || null);
+    const current = performance.now();
+    setClock(current);
+    setDeadline(
+      typeof h.confirmation_deadline === "number" && typeof h.server_time === "number"
+        ? current + (h.confirmation_deadline - h.server_time) * 1000
+        : null,
+    );
   }
   useEffect(() => {
     load().catch((e) => setError(e.message));
   }, []);
   useEffect(() => {
+    if (deadline === null) return;
+    const tick = () => setClock(performance.now());
+    tick();
+    const timer = window.setInterval(tick, 250);
+    window.addEventListener("focus", tick);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [deadline]);
+  useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [items, busy]);
   async function send(question: string) {
     if (busy || !question.trim()) return;
+    if (question.startsWith("/confirm ") && (deadline === null || performance.now() >= deadline)) {
+      setClock(performance.now());
+      return;
+    }
     setBusy(true);
     setError("");
     setQ("");
@@ -52,6 +83,7 @@ export default function Assistant({
       await refresh();
     } catch (e) {
       setError((e as Error).message);
+      if (question.startsWith("/confirm ")) await load().catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -127,18 +159,40 @@ export default function Assistant({
             )}
           </div>
         ))}
-        {code && (
-          <div className="flex gap-2 mx-auto max-w-[740px]">
-            <Button disabled={busy} onClick={() => send("/confirm " + code)}>
-              Confirm booking
-            </Button>
-            <Button
-              disabled={busy}
-              variant="outline"
-              onClick={() => send("/cancel")}
-            >
-              Cancel
-            </Button>
+        {summary && (
+          <div className="mx-auto max-w-[740px] rounded-xl border p-4 space-y-3">
+            <h3 className="font-semibold">Booking confirmation</h3>
+            <p className="font-medium">{summary.name} · Year {summary.year}</p>
+            <div className="text-sm space-y-1">
+              {summary.classes.map((c) => (
+                <p key={c.id}>{c.name} · {days[c.day]} {c.start} · {c.tutor}</p>
+              ))}
+              <p>{summary.plan} · One month</p>
+              <p className="font-semibold">Total: RM {summary.amount}</p>
+            </div>
+            {expired ? (
+              <p role="status" className="text-sm text-red-600">
+                Booking confirmation has expired.
+              </p>
+            ) : (
+              <p className="flex items-center gap-2 text-sm text-amber-700">
+                <Clock size={16} />
+                Confirmation expires in <span role="timer">{countdown}</span>
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={busy || expired} onClick={() => send("/confirm " + code)}>
+                Confirm booking
+              </Button>
+              {expired && (
+                <Button disabled={busy} variant="outline" onClick={() => send("/review")}>
+                  Review booking again
+                </Button>
+              )}
+              <Button disabled={busy} variant="outline" onClick={() => send("/cancel")}>
+                Cancel
+              </Button>
+            </div>
           </div>
         )}
         {error && <p role="alert">{error}</p>}

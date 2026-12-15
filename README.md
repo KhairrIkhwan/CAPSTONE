@@ -17,7 +17,7 @@ python3 setup.py
 docker compose up --build --wait
 ```
 
-Open [the family portal](http://localhost:3000), [Swagger UI](http://localhost:3000/api/docs) or [the health check](http://localhost:3000/api/health). Stop the stack with `docker compose down`. The database volume persists. The setup script creates random local secrets and leaves existing configuration alone.
+Open [the family portal](http://localhost:3001), [Swagger UI](http://localhost:3001/api/docs) or [the health check](http://localhost:3001/api/health). Stop the stack with `docker compose down`. The database volume persists. The setup script creates random local secrets and leaves existing configuration alone.
 
 **The default demo is a shared fictional workspace.** Anyone with access can switch roles. Keep it private, use synthetic information and never reuse a demo database for real families. With no provider keys, the bilingual rules, local pgvector search and payment simulator run offline. Demo payments do not contact Stripe. Live Stripe credentials are unsupported.
 
