@@ -8,10 +8,12 @@ import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
 from app import integrations, payments
@@ -531,3 +533,40 @@ def test_db_unavailable(monkeypatch):
     assert r.status_code == 503
     assert "private storage error" not in r.text
     assert r.headers["retry-after"] == "10"
+
+
+def test_pdf_receipt_requires_settlement_and_ownership():
+    c = login()
+    e = book(c)
+    ref = e["reference"]
+    url = A + "enrolments/" + ref + "/receipt"
+    assert c.get(url).status_code == 409
+    assert TestClient(app).get(url).status_code == 401
+    other = login()
+    assert other.get(url).status_code == 404
+    assert c.post(A + "payments/" + ref + "/simulate").is_success
+    response = c.get(url)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["cache-control"] == "no-store"
+    assert ref + "-receipt.pdf" in response.headers["content-disposition"]
+    assert response.content.startswith(b"%PDF-")
+    reader = PdfReader(BytesIO(response.content))
+    content = " ".join(page.extract_text() for page in reader.pages)
+    assert ref in content
+    assert e["snapshot"]["name"] in content
+    assert "RM 120.00" in content
+    assert "DEMO / SIMULATED PAYMENT" in content
+    assert "PAID" in content
+    assert other.get(url).status_code == 404
+    admin = login("admin")
+    assert admin.get(url).status_code == 200
+    assert admin.post(A + "enrolments/" + ref + "/complete").is_success
+    assert c.get(url).status_code == 200
+
+    failed = book(c)["reference"]
+    assert c.post(A + "payments/" + failed + "/simulate?fail=true").is_success
+    assert c.get(A + "enrolments/" + failed + "/receipt").status_code == 409
+    cancelled = book(c)["reference"]
+    assert c.post(A + "enrolments/" + cancelled + "/cancel").is_success
+    assert c.get(A + "enrolments/" + cancelled + "/receipt").status_code == 409

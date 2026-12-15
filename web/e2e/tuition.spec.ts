@@ -38,6 +38,11 @@ test("Malay chat to payment, receipt, notification and admin dashboard", async (
   await page.getByLabel("Notifications").click();
   await page.getByText(/Payment received/).click();
   await expect(page.getByText("Download receipt")).toBeVisible();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download receipt" }).click();
+  const receipt = await downloaded;
+  expect(receipt.suggestedFilename()).toBe(ref + "-receipt.pdf");
+  expect(await receipt.failure()).toBeNull();
   await page.getByLabel("Close", { exact: true }).click();
   await page.locator(".demo").click();
   await page.getByRole("button", { name: "Admin", exact: true }).click();
