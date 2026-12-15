@@ -73,3 +73,20 @@ test("mobile navigation and citations", async ({ page }) => {
   await expect(page.locator("summary").first()).toContainText("Refunds");
   await page.getByRole("button", { name: "New chat" }).click();
 });
+
+test("booking countdown expires and review renews the proposal", async ({
+  page,
+}) => {
+  await newFamily(page);
+  await page.clock.install();
+  await page.getByText("Ask EduFlow AI").click();
+  await page.getByText(/Saya nak daftar Adam/).click();
+  await expect(page.getByRole("timer")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm booking" })).toBeEnabled();
+  await page.clock.fastForward(301_000);
+  await expect(page.getByText("Booking confirmation has expired.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm booking" })).toBeDisabled();
+  await page.getByRole("button", { name: "Review booking again" }).click();
+  await expect(page.getByRole("timer")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm booking" })).toBeEnabled();
+});
