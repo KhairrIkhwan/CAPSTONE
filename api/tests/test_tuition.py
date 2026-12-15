@@ -489,6 +489,15 @@ def test_expired_and_malformed_confirmation(monkeypatch):
     assert say(c, "/confirm " + quote["confirm"]).status_code == 409
     assert not workspace(c)["enrolments"]
     assert not workspace(c)["students"]
+    history = c.get(A + "chat/conversations").json()
+    assert history["confirm"] is None
+    assert history["confirmation_deadline"] < history["server_time"]
+    assert history["confirmation_summary"]["name"] == "Isaac"
+    renewed = say(c, "/review").json()
+    assert renewed["confirm"] != quote["confirm"]
+    assert renewed["confirmation_deadline"] > history["server_time"]
+    assert say(c, "/confirm " + quote["confirm"]).status_code == 409
+    assert say(c, "/confirm " + renewed["confirm"]).is_success
 
 
 def test_provider_timeout(monkeypatch):
