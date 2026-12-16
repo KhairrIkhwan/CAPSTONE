@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import time
+from decimal import Decimal
 from typing import Literal, TypedDict
 
 from fastapi import APIRouter, HTTPException
@@ -118,19 +119,84 @@ def extract(q, data, draft):
             "tahun",
         ] and not any(x.isdigit() for x in candidate):
             name = candidate.strip().title()
+    # An active draft is not an intent. Questions and read-only requests must
+    # never be interpreted as child details or silently refresh a proposal.
+    question = "?" in q or bool(
+        re.search(
+            r"\b(what|which|where|when|why|how|can i|can my|could i|is it|are there|"
+            r"apa|apakah|mana|siapa|bila|kenapa|bagaimana|berapa|adakah|bolehkah)\b",
+            lower,
+        )
+    )
+    advice = bool(
+        re.search(
+            r"\b(recommend(?:ation|ed)?|suggest|best|cheapest|affordable|suitable|"
+            r"which (?:plan|package)|cadang(?:kan|an)?|sesuai|terbaik|termurah|"
+            r"paling murah|pakej mana|pakej apa)\b",
+            lower,
+        )
+        and (
+            subjects
+            or draft.get("subjects")
+            or re.search(
+                r"\b(plans?|packages?|pakej|subjects?|subjek|tuition|kelas|mata pelajaran)\b",
+                lower,
+            )
+        )
+    )
+    explicit_registration = bool(
+        re.search(r"\b(register|enrol[l]?|daftar(?:kan)?|sign up|book)\b", lower)
+    )
+    missing = draft.get("missing")
     if (
-        draft.get("missing") == "name"
+        missing == "name"
+        and not question
+        and not advice
         and not (year or subjects or plan)
-        and re.fullmatch(r"[A-Za-z' -]{2,60}", q)
+        and re.fullmatch(r"[A-Za-z'’-]+(?: [A-Za-z'’-]+){0,3}", q)
+        and not re.search(
+            r"\b(hello|hi|hey|thanks|thank|okay|yes|no|help|please|stop|"
+            r"resume|continue|sambung|terima kasih|baik|ya|tidak|show|list|tell|"
+            r"explain|compare|status|payment|receipt|prices?|plans?|packages?|classes|"
+            r"subjects?|slots?|schedule|pakej|kelas|jadual|subjek|bayaran|resit|profil|senarai)\b",
+            lower,
+        )
     ):
         name = q.title()
     if name and any(name.lower() == s["name"].lower() for s in data["subjects"]):
         name = None
-    if re.search(
-        r"\b(refund|policy|policies|polisi|bayaran balik|rules|absence|miss(?:es|ed|ing)?|tidak hadir|ganti|cancel policy|how do|how to|bagaimana|cara)\b",
+    policy_request = re.search(
+        r"\b(refunds?|policy|policies|polisi|bayaran balik|rules|absence|absent|"
+        r"miss(?:es|ed|ing)?|replacement|tidak hadir|ganti|pemulangan wang)\b",
         lower,
-    ):
+    )
+    pricing = re.search(
+        r"\b(plans?|packages?|pakej|price|yuran|fees?|harga)\b", lower
+    )
+    plan_question = pricing and (
+        question
+        or re.search(
+            r"\b(compare|comparison|difference|show|list|beza|banding|senarai)\b",
+            lower,
+        )
+    )
+    catalogue_request = re.search(
+        r"\b(slots?|classes|schedule|subjects?|kelas|subjek|jadual)\b", lower
+    )
+    continuation = bool(
+        draft
+        and not question
+        and (
+            name or year or subjects or plan
+            or (missing in {s["id"] for s in data["subjects"]} and lower.isdigit())
+        )
+    )
+    if policy_request:
         route = "policy"
+    elif advice:
+        route = "recommend"
+    elif plan_question:
+        route = "plans"
     elif re.search(
         r"\b(status|payments?|receipt|my enrolments|bayaran|resit|pendaftaran saya)\b",
         lower,
@@ -138,23 +204,32 @@ def extract(q, data, draft):
         route = "status"
     elif re.search(r"\b(my children|profiles|anak-anak saya|profil)\b", lower):
         route = "profiles"
+    elif re.search(r"\b(how do|how to|bagaimana|cara)\b", lower):
+        route = "policy"
     elif (
-        re.search(r"\b(register|enrol[l]?|daftar(?:kan)?|sign up|book)\b", lower)
-        or draft
-        or year
-        and subjects
-        and plan
+        catalogue_request
+        and (
+            question
+            or re.search(
+                r"\b(show|list|available|senarai|tersedia|kekosongan)\b", lower
+            )
+        )
+        and not explicit_registration
+    ):
+        route = "catalogue"
+    elif (
+        (explicit_registration and not question)
+        or continuation
+        or (year and subjects and plan and not question)
     ):
         route = "register"
-    elif re.search(r"\b(plans?|packages?|pakej|price|yuran|fees?|harga)\b", lower):
+    elif pricing:
         route = "plans"
-    elif subjects or re.search(
-        r"\b(slots?|classes|schedule|subjects?|kelas|subjek|jadual)\b", lower
-    ):
+    elif subjects or catalogue_request:
         route = "catalogue"
     else:
         route = "policy"
-    if os.getenv("OPENAI_API_KEY"):
+    if route == "register" and os.getenv("OPENAI_API_KEY"):
         try:
             parser = ChatOpenAI(
                 model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
@@ -170,15 +245,13 @@ def extract(q, data, draft):
                     ("human", q),
                 ]
             )
-            if route == "policy" and f.intent in (
-                "status",
-                "catalogue",
-                "profiles",
-                "plans",
-                "register",
+            if (
+                f.name
+                and f.name.lower() in lower
+                and not name
+                and not draft.get("name")
+                and not (year or subjects or plan)
             ):
-                route = f.intent
-            if f.name and f.name.lower() in lower and not name:
                 name = f.name
             if f.plan and not plan:
                 plan = next(
@@ -218,12 +291,8 @@ def route(ctx):
     q = ctx["q"]
     lower = q.lower()
     draft = ctx["chat"].state or {}
-    ms = bool(
-        re.search(
-            r"\b(saya|nak|daftar(?:kan)?|anak|pakej|kelas|darjah|tahun|yuran|subjek|bayaran|bagaimana|apa|batal|sahkan|jadual|tolong|boleh|berapa|polisi|ganti|adakah)\b",
-            lower,
-        )
-    ) or draft.get("ms", False)
+    language = retrieval.language(q)
+    ms = language == "ms" if language else draft.get("ms", False)
     data = catalogue(ctx["db"])
     fields = {}
     if re.fullmatch(r"/confirm [A-Za-z0-9_-]{16,64}", q):
@@ -235,6 +304,17 @@ def route(ctx):
         raise HTTPException(
             409, "Invalid confirmation. Use the latest confirmation button."
         )
+    elif lower in [
+        "/resume",
+        "resume",
+        "continue registration",
+        "sambung",
+        "sambung pendaftaran",
+    ]:
+        if draft.get("code"):
+            action = "resume"
+        else:
+            action = "register" if draft else "help"
     elif lower in ["/cancel", "cancel", "batal", "batalkan"]:
         action = "cancel"
     elif lower in ["/start", "/help", "help", "bantuan"]:
@@ -270,9 +350,109 @@ def reply(ctx, en, ms, **extra):
     }
 
 
+def eligible_plans(data, subjects, count):
+    """Catalogue-backed eligibility; prices are never supplied by the LLM."""
+    return sorted(
+        (
+            p
+            for p in data["plans"]
+            if count <= p["limit"] and set(subjects) <= set(p["subjects"])
+        ),
+        key=lambda p: (Decimal(str(p["price"])), p["limit"], p["name"]),
+    )
+
+
+def recommendation(ctx):
+    fields, draft, data = ctx["fields"], ctx["state"], ctx["data"]
+    subjects = fields.get("subjects") or draft.get("subjects", [])
+    count_match = re.search(
+        r"\b(\d{1,3}|one|two|three|four|five|six|satu|dua|tiga|empat|lima|enam)"
+        r"\s+(?:subjects?|subjek|mata pelajaran)\b",
+        ctx["q"].lower(),
+    )
+    counts = "one two three four five six".split()
+    malay_counts = "satu dua tiga empat lima enam".split()
+    if count_match and not fields.get("subjects"):
+        subjects = []
+    count = len(subjects)
+    if count_match:
+        value = count_match[1]
+        if value.isdigit():
+            count = int(value)
+        elif value in counts:
+            count = counts.index(value) + 1
+        else:
+            count = malay_counts.index(value) + 1
+        count = max(count, len(subjects))
+    if not count:
+        return reply(
+            ctx,
+            "How many subjects does your child need? Try: Recommend a plan for Mathematics and English.",
+            "Berapa subjek yang anak anda perlukan? Cuba: Cadangkan pakej untuk Matematik dan Bahasa Inggeris.",
+        )
+    options = eligible_plans(data, subjects, count)
+    if not options:
+        return reply(
+            ctx,
+            "No current plan covers that selection. Try fewer subjects or /support.",
+            "Tiada pakej semasa meliputi pilihan itu. Kurangkan subjek atau guna /support.",
+        )
+    plan = options[0]
+    details = f"{plan['name']} · RM {plan['price']}"
+    alternatives = ", ".join(f"{p['name']} (RM {p['price']})" for p in options[1:])
+    en = f"I recommend {details} per month. It covers up to {plan['limit']} subjects and is the lowest-priced matching plan for {count} subject(s)."
+    ms = f"Saya cadangkan {details} sebulan. Pakej ini meliputi sehingga {plan['limit']} subjek dan merupakan pakej layak paling murah untuk {count} subjek."
+    if alternatives:
+        en += "\nOther eligible plans: " + alternatives + "."
+        ms += "\nPakej layak lain: " + alternatives + "."
+    if not subjects or count > len(subjects):
+        en += "\nTell me the subject names to verify eligibility."
+        ms += "\nNyatakan nama subjek untuk semak kelayakan."
+    year = fields.get("year") or draft.get("year")
+    if year and subjects:
+        unavailable = [
+            s["malay" if ctx["ms"] else "name"]
+            for s in data["subjects"]
+            if s["id"] in subjects
+            and not any(
+                c["subject"] == s["id"] and c["year"] == year and c["available"] > 0
+                for c in data["classes"]
+            )
+        ]
+        if unavailable:
+            en += "\nNo available class for: " + ", ".join(unavailable) + "."
+            ms += "\nTiada kelas tersedia untuk: " + ", ".join(unavailable) + "."
+    en += "\nThis recommendation does not create a booking. "
+    ms += "\nCadangan ini tidak membuat tempahan. "
+    if draft:
+        en += "Use /resume to continue your draft."
+        ms += "Guna /resume untuk sambung draf."
+    else:
+        en += "Tell me if you want to register."
+        ms += "Beritahu saya jika mahu daftar."
+    return reply(ctx, en, ms)
+
+
 def read(ctx):
     db, user, chat, data = ctx["db"], ctx["user"], ctx["chat"], ctx["data"]
     action = ctx["route"]
+    if action == "recommend":
+        return recommendation(ctx)
+    if action == "resume":
+        draft = ctx["state"]
+        if draft["deadline"] <= now().timestamp():
+            return reply(
+                ctx,
+                "Your proposal expired. Use /review for a fresh quote.",
+                "Cadangan telah tamat. Guna /review untuk semakan baharu.",
+            )
+        return reply(
+            ctx,
+            "Your existing proposal is ready. Confirm, revise or /cancel.",
+            "Cadangan sedia ada masih tersedia. Sahkan, ubah atau /cancel.",
+            confirm=draft["code"],
+            confirmation_deadline=draft["deadline"],
+        )
     if action == "cancel":
         chat.state = {}
         return reply(
@@ -346,11 +526,12 @@ def policy(ctx):
         {"db": ctx["db"], "chat": ctx["chat"], "question": ctx["q"]}
     )
     if not result["citations"]:
-        return reply(
-            ctx,
-            "I couldn’t verify that. Send /support followed by your question for staff help.",
-            "Maklumat tidak ditemui. Hantar /support diikuti soalan untuk bantuan.",
-        )
+        en = "I couldn’t verify that. Send /support followed by your question for staff help."
+        ms = "Maklumat tidak ditemui. Hantar /support diikuti soalan untuk bantuan."
+        if ctx["state"]:
+            en += " Your draft is saved; use /resume to continue."
+            ms += " Draf disimpan; guna /resume untuk sambung."
+        return reply(ctx, en, ms)
     return {
         "result": {
             k: result[k]
@@ -395,19 +576,25 @@ def prepare(ctx):
             "Which subjects? " + ", ".join(x["name"] for x in d["subjects"]),
             "Subjek apa? " + ", ".join(x["malay"] for x in d["subjects"]),
         )
-    options = [
-        p
-        for p in d["plans"]
-        if len(state["subjects"]) <= p["limit"]
-        and set(state["subjects"]) <= set(p["subjects"])
-    ]
+    options = eligible_plans(d, state["subjects"], len(state["subjects"]))
     package = next((p for p in options if p["id"] == state.get("plan")), None)
     if not package:
         text = ", ".join(f"{p['name']} (RM {p['price']})" for p in options)
+        best = options[0] if options else None
         return prompt(
             "plan",
-            "Choose an eligible plan. " + (text or "Please revise the subjects."),
-            "Pilih pakej yang layak. " + (text or "Sila tukar subjek."),
+            (
+                f"Recommended: {best['name']} (RM {best['price']}/month). Choose a plan: "
+                + text
+                if best
+                else "No eligible plan. Please revise the subjects."
+            ),
+            (
+                f"Cadangan: {best['name']} (RM {best['price']}/bulan). Pilih pakej: "
+                + text
+                if best
+                else "Tiada pakej layak. Sila tukar subjek."
+            ),
         )
     slots = []
     for sid in state["subjects"]:
@@ -623,3 +810,4 @@ def reset(user: Actor, db: DB):
         chat.state = {}
         commit(db)
     return {"ok": True}
+
