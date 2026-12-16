@@ -170,9 +170,7 @@ def extract(q, data, draft):
         r"miss(?:es|ed|ing)?|replacement|tidak hadir|ganti|pemulangan wang)\b",
         lower,
     )
-    pricing = re.search(
-        r"\b(plans?|packages?|pakej|price|yuran|fees?|harga)\b", lower
-    )
+    pricing = re.search(r"\b(plans?|packages?|pakej|price|yuran|fees?|harga)\b", lower)
     plan_question = pricing and (
         question
         or re.search(
@@ -187,7 +185,10 @@ def extract(q, data, draft):
         draft
         and not question
         and (
-            name or year or subjects or plan
+            name
+            or year
+            or subjects
+            or plan
             or (missing in {s["id"] for s in data["subjects"]} and lower.isdigit())
         )
     )
@@ -810,4 +811,3 @@ def reset(user: Actor, db: DB):
         chat.state = {}
         commit(db)
     return {"ok": True}
-
