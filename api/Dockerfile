@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY --chown=10001:10001 app app
 COPY --chown=10001:10001 migrations migrations
 COPY --chown=10001:10001 alembic.ini .
-COPY --chown=10001:10001 evaluate.py evaluation.json ./
+COPY --chown=10001:10001 evaluate.py evaluation.json performance.py ./
 USER 10001:10001
 EXPOSE 8100
 CMD ["sh","-c","alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8100 --no-access-log"]

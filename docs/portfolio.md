@@ -25,3 +25,43 @@ Reproduce the last four rows with api/evaluate.py and api/evaluation.json. The m
 Obtain permission before collecting observations. With the same anonymized intake cases, measure elapsed registration time, staff minutes, corrections, incomplete records and developer interventions in the current process and in EduFlow. Include incomplete attempts, report sample size and compare medians. Ask parents and administrators separately whether pricing, class selection and payment status are understandable. Record participant consent and sign-off. No company interviews, baseline measurements or time savings are claimed here.
 
 Before an institutional pilot, validate the actual tuition catalogue, guardian fields, seat-hold duration, retention, notifications, billing and refund rules. Test live sandbox delivery, provider outages and unusual bilingual messages with a held-out set. Measure generated answer groundedness, tool selection, token cost, end-to-end completion, latency under load and security results. These remain open alongside cloud provisioning and stakeholder acceptance.
+
+## Phase 13 — Performance and concurrency benchmark
+
+Run the new benchmark from the repository root using a **separate Compose
+project**. It creates its own PostgreSQL volume and Redis service, does not
+publish a web port, and disables external model, payment and Telegram providers.
+The existing local CAPSTONE database and its `.env` file are not modified.
+
+```cmd
+docker compose -p eduflow-perf -f compose.yaml -f compose.performance.yaml run --rm --build api sh -c "alembic upgrade head && python performance.py --check"
+```
+
+The JSON report includes:
+
+- dataset size (classes, students, enrolments and indexed passages);
+- twelve paired cold/warm catalogue requests: p50/p95/p99 durations and actual
+  SQL statement counts; seat availability still comes from PostgreSQL;
+- 60 authenticated class-list requests at each concurrency level (1, 5 and 10):
+  p50/p95/p99, HTTP status counts, errors and achieved successful requests/sec;
+- 27 offline policy retrieval calls across nine labelled questions: latency
+  percentiles and labelled-source hits.
+
+CI checks query reduction, catalogue identity consistency, successful API
+responses and retrieval recall. It does not enforce a machine-specific latency
+threshold. The six-parent simultaneous last-seat integration test separately
+requires one successful reservation, five conflicts and zero remaining seats.
+
+These are controlled synthetic tests using an in-process HTTP client. Results
+depend on hardware, data size and container resources; the run does not measure
+external LLM latency, internet traffic or production capacity. Record measured
+values rather than substituting estimates.
+
+After collecting the report, stop the dedicated benchmark services:
+
+```cmd
+docker compose -p eduflow-perf -f compose.yaml -f compose.performance.yaml down
+```
+
+The isolated volume persists for repeat runs. Do not use the benchmark on a
+production or shared demo stack.

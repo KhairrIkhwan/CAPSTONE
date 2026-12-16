@@ -1,0 +1,19 @@
+# Use only with a separate Compose project (-p eduflow-perf).
+# No web port is published; providers are disabled.
+services:
+  api:
+    environment:
+      DEMO_MODE: "true"
+      PERFORMANCE_ISOLATED: "true"
+      OPENAI_API_KEY: ""
+      LANGFLOW_RUN_URL: ""
+      LANGFLOW_API_KEY: ""
+      STRIPE_SECRET_KEY: ""
+      STRIPE_WEBHOOK_SECRET: ""
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_USERNAME: ""
+      TELEGRAM_WEBHOOK_SECRET: ""
+      SMTP_HOST: ""
+      OIDC_DISCOVERY_URL: ""
+      OIDC_CLIENT_ID: ""
+      OIDC_CLIENT_SECRET: ""
