@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from . import assistant, payments
 from .auth import Actor, User, origin
-from .db import DB, Session, cache, engine
+from .db import DB, Session, cache, engine, now
 from .models import Notification
 
 router = APIRouter(tags=["Integrations"])
@@ -30,8 +30,11 @@ def link(user: Actor):
 
 @router.delete("/telegram")
 def unlink(user: Actor, db: DB):
+    # Serialize connection changes with the notification delivery worker.
+    user = db.get(User, user.id, with_for_update=True, populate_existing=True)
     cache.delete("latest:" + user.id)
     user.telegram_id = None
+    user.telegram_linked_at = None
     db.commit()
     return {"ok": True}
 
@@ -52,7 +55,13 @@ def deliver(db):
     for n, u in db.execute(
         select(Notification, User)
         .join(User, User.id == Notification.owner)
-        .where(~Notification.delivered, User.telegram_id.is_not(None), User.enabled)
+        .where(
+            ~Notification.delivered,
+            User.telegram_id.is_not(None),
+            User.telegram_linked_at.is_not(None),
+            Notification.created_at > User.telegram_linked_at,
+            User.enabled,
+        )
         .order_by(Notification.created_at)
         .limit(10)
         .with_for_update(skip_locked=True)
@@ -104,17 +113,18 @@ def process(update, db):
     if question.startswith("/start "):
         code = question.split(" ", 1)[1]
         uid = cache.getdel("telegram:" + code)
-        if uid and cache.get("latest:" + uid) == code and (not user or user.id == uid):
-            target = db.get(User, uid)
-            if target and target.enabled:
+        reply = "Link expired or chat already linked. Check your EduFlow AI settings."
+        if uid and (not user or user.id == uid):
+            target = db.get(User, uid, with_for_update=True, populate_existing=True)
+            if target and target.enabled and cache.get("latest:" + uid) == code:
                 cache.delete("latest:" + uid)
                 target.telegram_id = cid
+                target.telegram_linked_at = now()
                 db.commit()
-                reply = "Connected. Ask a question about your EduFlow AI sources."
-        else:
-            reply = (
-                "Link expired or chat already linked. Check your EduFlow AI settings."
-            )
+                reply = (
+                    "Connected. Ask a question about your EduFlow AI sources. "
+                    "Only new notifications will be sent here."
+                )
     elif user:
         try:
             result = assistant.respond(db, user, question, "telegram")

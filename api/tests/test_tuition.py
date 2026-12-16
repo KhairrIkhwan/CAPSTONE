@@ -729,3 +729,119 @@ def test_live_parser_cannot_route_unrelated_question_into_registration(monkeypat
     route, _ = assistant.extract("Which package is best for two subjects?", data, draft)
     assert route == "recommend"
     assert not calls
+
+
+def test_telegram_notification_window_and_reconnect(monkeypatch):
+    from app.auth import User
+    from app.models import Notification
+
+    c = login()
+    owner = c.get(A + "auth/me").json()["id"]
+    other = login().get(A + "auth/me").json()["id"]
+    sent = []
+    failing = set()
+    secret = secrets.token_hex()
+    cid = secrets.randbelow(10**10)
+    update_id = secrets.randbelow(10**12)
+    deliver = integrations.deliver
+
+    def send(chat, message, buttons=None):
+        if message in failing:
+            raise integrations.httpx.ConnectError("simulated Telegram outage")
+        sent.append((chat, message))
+
+    monkeypatch.setattr(integrations, "telegram", True)
+    monkeypatch.setattr(integrations, "bot", "test")
+    monkeypatch.setattr(integrations, "tg_secret", secret)
+    monkeypatch.setattr(integrations, "send", send)
+    # Avoid the background worker racing the explicit delivery assertions.
+    monkeypatch.setattr(integrations, "deliver", lambda db: None)
+
+    def notify(message, *, account=owner, read=False):
+        with Session(engine) as db:
+            db.add(Notification(owner=account, message=message, read=read))
+            db.commit()
+
+    def connect(chat):
+        nonlocal update_id
+        url = c.post(A + "telegram").json()["url"]
+        update_id += 1
+        response = c.post(
+            A + "webhooks/telegram",
+            headers={"x-telegram-bot-api-secret-token": secret},
+            json={
+                "update_id": update_id,
+                "message": {
+                    "chat": {"type": "private", "id": chat},
+                    "text": "/start " + url.split("=")[1],
+                },
+            },
+        )
+        assert response.is_success, response.text
+        assert sent[-1][0] == str(chat)
+        assert "Connected." in sent[-1][1]
+
+    def sweep():
+        with Session(engine) as db:
+            deliver(db)
+
+    def notes():
+        return {n["message"]: n for n in workspace(c)["notifications"]}
+
+    notify("Historical unread")
+    notify("Historical read", read=True)
+    notify("Other account private notification", account=other)
+    connect(cid)
+    with Session(engine) as db:
+        assert db.get(User, owner).telegram_linked_at is not None
+    sent.clear()
+    sweep()
+    assert not sent
+    assert not notes()["Historical unread"]["read"]
+    assert notes()["Historical read"]["read"]
+
+    notify("New notification")
+    sweep()
+    sweep()
+    assert sent == [(str(cid), "New notification")]
+    assert notes()["New notification"]["delivered"]
+    assert not notes()["New notification"]["read"]
+
+    notify("Retry notification")
+    failing.add("Retry notification")
+    sweep()
+    assert not notes()["Retry notification"]["delivered"]
+    failing.clear()
+    sweep()
+    assert sent[-1] == (str(cid), "Retry notification")
+    assert notes()["Retry notification"]["delivered"]
+
+    notify("Undelivered from old connection")
+    assert c.delete(A + "telegram").is_success
+    with Session(engine) as db:
+        user = db.get(User, owner)
+        assert user.telegram_id is None
+        assert user.telegram_linked_at is None
+    notify("Created while disconnected")
+    sent.clear()
+    sweep()
+    assert not sent
+
+    connect(cid + 1)
+    sent.clear()
+    sweep()
+    assert not sent
+    notify("New after reconnect")
+    sweep()
+    assert sent == [(str(cid + 1), "New after reconnect")]
+    history = notes()
+    for message in (
+        "Historical unread",
+        "Historical read",
+        "Undelivered from old connection",
+        "Created while disconnected",
+    ):
+        assert message in history
+        assert not history[message]["delivered"]
+    assert "Other account private notification" not in history
+    assert c.delete(A + "telegram").is_success
