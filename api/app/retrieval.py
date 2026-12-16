@@ -148,6 +148,106 @@ def index(db, src):
         db.add(Passage(source=src.id, body=body, model=embedding_model, embedding=vec))
 
 
+# Topic aliases target the tuition guides, not hard-coded policy answers.
+TOPICS = (
+    (r"\b(refunds?|bayaran balik|pemulangan wang)\b", "refunds"),
+    (
+        r"\b(miss(?:es|ed|ing)?|absence|absent|replacement|tidak hadir|kelas ganti)\b",
+        "missed lessons",
+    ),
+    (r"\b(register|registration|enrolment|pendaftaran|daftar)\b", "registration"),
+    (r"\b(online|dalam talian|lesson duration|tempoh kelas)\b", "online classroom"),
+    (r"\b(support hours|opening hours|waktu operasi|hubungi|contact)\b", "contact"),
+)
+MALAY = set(
+    "apa apakah bagaimana adakah saya nak boleh berapa berapakah polisi bayaran balik "
+    "yuran anak kelas darjah tahun pakej tidak hadir ganti waktu operasi hubungi "
+    "kami dalam talian untuk daftar pendaftaran mesti dibuat selepas sebelum "
+    "guna bersama rujukan jika maklumkan kepada sekurang-kurangnya lebih awal "
+    "bergantung pada kekosongan pilih mingguan bulanan sahkan tempahan membayar "
+    "resit dikeluarkan berjaya semua dijalankan selama minit setiap minggu "
+    "mengikut isnin hingga jumaat pagi petang taip diikuti soalan anda hari "
+    "tujuh permohonan pertama pemulangan wang tempoh".split()
+)
+ENGLISH = set(
+    "what how when where which who why is are can could would should my your "
+    "the a an of and if in on to for with from must before after within "
+    "refund request requests payment lesson lessons class classes child "
+    "contact tutor replacement depends availability register registration "
+    "choose school year weekly monthly plan confirm booking paying receipt "
+    "appears successful support hours monday friday time type followed question "
+    "online take place lasts missed miss misses help policy days first".split()
+)
+GENERIC = set(
+    "child children class lesson tuition payment enrolment registration school "
+    "student year fee policy anak kelas bayaran yuran pendaftaran darjah "
+    "tahun pelajar subjek soalan question".split()
+)
+
+
+def language(text):
+    tokens = re.findall(r"[^\W_]+", text.casefold())
+    ms = sum(token in MALAY for token in tokens)
+    en = sum(token in ENGLISH for token in tokens)
+    if ms > en:
+        return "ms"
+    if en > ms:
+        return "en"
+    return None
+
+
+def topics(text):
+    return {title for pattern, title in TOPICS if re.search(pattern, text.lower())}
+
+
+def rank_passages(rows, question, query, overview=False):
+    preferred = language(question) or language(query) or "en"
+    wanted = topics(query)
+    terms = set(words(query))
+    specific = terms - GENERIC
+    hits = []
+    for body, title, sid, d in rows:
+        # Bilingual titles identify a single policy document.
+        title_topics = {name for _, name in TOPICS if title.casefold().startswith(name)}
+        matched = wanted & title_topics
+        body_terms = set(words(body))
+        overlap = len(terms & body_terms)
+        strong = len(specific & set(words(title + " " + body)))
+        similarity = 1 - d if math.isfinite(d) else 0
+        if wanted and title_topics and not matched and not overview:
+            continue
+        if not (
+            overview
+            or matched
+            or strong
+            or (embedding_model != "local-v1" and d < 0.45)
+        ):
+            continue
+        passage_language = language(body)
+        # Prefer same-language passages. Unknown passages remain eligible for
+        # uploaded guides, but do not substitute a known opposite language.
+        if passage_language and passage_language != preferred:
+            continue
+        score = 10 * len(matched) + 2 * strong + overlap + similarity
+        if passage_language == preferred:
+            score += 2
+        hits.append((score, {"title": title, "source": sid, "text": body}))
+    hits.sort(key=lambda item: item[0], reverse=True)
+    selected = []
+    seen = set()
+    best = hits[0][0] if hits else 0
+    for score, citation in hits:
+        if not overview and score < best * 0.65:
+            continue
+        if citation["source"] in seen:
+            continue
+        seen.add(citation["source"])
+        selected.append(citation)
+        if len(selected) >= 5:
+            break
+    return selected
+
+
 class State(TypedDict, total=False):
     db: Session
     chat: Conversation
@@ -168,8 +268,14 @@ def retrieve(state: State):
         .limit(3)
     ).all()[::-1]
     query = q
-    if history and re.search(
-        r"\b(it|that|those|they|these|them|its|also)\b", q, re.IGNORECASE
+    if (
+        history
+        and not topics(q)
+        and re.search(
+            r"^\s*(?:and|also|what about|how about|how long|dan|berapa lama)\b",
+            q,
+            re.IGNORECASE,
+        )
     ):
         query = history[-1].question + " " + q
     distance = Passage.embedding.cosine_distance(embed([query])[0])
@@ -189,18 +295,7 @@ def retrieve(state: State):
         terms & {"summarize", "summary", "overview", "highlight", "summarise"}
     )
     rows = db.execute(stmt.order_by(distance, Passage.created_at).limit(40)).all()
-    hits = []
-    for body, title, sid, d in rows:
-        count = len(terms.intersection(words(title + " " + body)))
-        if overview or count or (embedding_model != "local-v1" and d < 0.68):
-            hits.append(
-                (
-                    count + (1 - d if math.isfinite(d) else 0),
-                    {"title": title, "source": sid, "text": body},
-                )
-            )
-    hits.sort(key=lambda x: x[0], reverse=True)
-    cites = [h[1] for h in hits[:5]]
+    cites = rank_passages(rows, q, query, overview)
     return {
         "citations": cites,
         "history": [(t.question, t.answer[:800]) for t in history],
@@ -218,12 +313,18 @@ def answer(state: State):
         excerpts = []
         for n, c in enumerate(citations[:3], 1):
             sentences = re.split(r"(?<=[.!?])\s+|\n", c["text"])
-            best = max(
-                sentences,
-                key=lambda s: len(set(words(state["question"])).intersection(words(s))),
-            )
-            if len(c["text"]) < 480:
+            if len(c["text"]) <= 480:
                 best = c["text"]
+            else:
+                terms = set(words(state["question"]))
+                ranked = sorted(
+                    enumerate(sentences),
+                    key=lambda item: len(terms.intersection(words(item[1]))),
+                    reverse=True,
+                )
+                best = " ".join(
+                    sentence for _, sentence in sorted(ranked[:2]) if sentence
+                )
             excerpts.append(f"{best} [{n}]")
         return {
             "answer": "\n\n".join(excerpts),
