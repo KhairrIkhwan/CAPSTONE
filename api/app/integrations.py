@@ -1,6 +1,7 @@
 import hmac
 import os
 import secrets
+import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -84,14 +85,30 @@ def handle(request: Request, update: dict, db: DB):
 
 
 def process(update, db):
+    # Telegram can send non-text events; ignore them without taking down the
+    # worker. The webhook is authenticated separately before dispatch.
+    if not isinstance(update, dict) or type(update.get("update_id")) is not int:
+        return {"ok": True}
     buttons = []
     callback = update.get("callback_query", {})
-    message = callback.get("message", update.get("message", {}))
-    chat = message.get("chat", {})
-    question = callback.get("data", message.get("text", "")).strip()[:1600]
-    if callback and callback.get("from", {}).get("id") != chat.get("id"):
+    if not isinstance(callback, dict):
         return {"ok": True}
-    if chat.get("type") != "private" or not question:
+    message = callback.get("message", update.get("message", {}))
+    if not isinstance(message, dict):
+        return {"ok": True}
+    chat = message.get("chat", {})
+    question = callback.get("data") if callback else message.get("text", "")
+    if (
+        not isinstance(chat, dict)
+        or chat.get("type") != "private"
+        or type(chat.get("id")) is not int
+        or not isinstance(question, str)
+        or not question.strip()
+    ):
+        return {"ok": True}
+    question = question.strip()[:1600]
+    sender = callback.get("from", {})
+    if callback and (not isinstance(sender, dict) or sender.get("id") != chat["id"]):
         return {"ok": True}
     cid = str(chat["id"])
     seen = "update:" + str(update["update_id"])
@@ -108,7 +125,11 @@ def process(update, db):
         except httpx.HTTPError:
             # An expired UI acknowledgement must not prevent a valid action.
             pass
-    user = db.scalar(select(User).filter_by(telegram_id=cid, enabled=True))
+    user = db.scalar(
+        select(User)
+        .filter_by(telegram_id=cid, enabled=True, verified=True)
+        .with_for_update()
+    )
     reply = "Open Settings in EduFlow AI to link this private chat."
     if question.startswith("/start "):
         code = question.split(" ", 1)[1]
@@ -116,7 +137,12 @@ def process(update, db):
         reply = "Link expired or chat already linked. Check your EduFlow AI settings."
         if uid and (not user or user.id == uid):
             target = db.get(User, uid, with_for_update=True, populate_existing=True)
-            if target and target.enabled and cache.get("latest:" + uid) == code:
+            if (
+                target
+                and target.enabled
+                and target.verified
+                and cache.get("latest:" + uid) == code
+            ):
                 cache.delete("latest:" + uid)
                 target.telegram_id = cid
                 target.telegram_linked_at = now()
@@ -168,18 +194,44 @@ def poll():
         raise SystemExit("Configure Telegram before polling.")
     offset = 0
     while True:
-        response = httpx.get(
-            f"https://api.telegram.org/bot{token}/getUpdates",
-            params={"offset": offset, "timeout": 25},
-            timeout=35,
-        )
+        try:
+            response = httpx.get(
+                f"https://api.telegram.org/bot{token}/getUpdates",
+                params={"offset": offset, "timeout": 25},
+                timeout=35,
+            )
+        except httpx.RequestError:
+            time.sleep(3)
+            continue
+        if response.status_code == 429 or response.status_code >= 500:
+            # Back off on provider throttling/outages without logging the
+            # request URL, which contains the bot credential.
+            time.sleep(30 if response.status_code == 429 else 3)
+            continue
         if not response.is_success:
             raise SystemExit(
                 "Check bot token and remove the remote webhook before polling."
             )
-        for update in response.json()["result"]:
-            with Session(engine, expire_on_commit=False) as db:
-                process(update, db)
+        try:
+            updates = response.json()["result"]
+            if not isinstance(updates, list):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            time.sleep(3)
+            continue
+        for update in updates:
+            if not isinstance(update, dict) or type(update.get("update_id")) is not int:
+                continue
+            try:
+                with Session(engine, expire_on_commit=False) as db:
+                    process(update, db)
+            except HTTPException as exc:
+                if exc.status_code != 502:
+                    raise
+                # A failed send releases the update deduplication key in
+                # process(). Retry without acknowledging this update.
+                time.sleep(3)
+                break
             offset = update["update_id"] + 1
 
 

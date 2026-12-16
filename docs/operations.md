@@ -24,7 +24,7 @@ docker compose exec api python -m app.manage create-user super_admin owner@examp
 docker compose exec api python -m app.manage create-user admin admin@example.org "Tuition Coordinator"
 ```
 
-The commands prompt for a password. Configure SMTP_HOST, SMTP_PORT, SMTP_FROM and, if authentication is required, SMTP_USER and SMTP_PASSWORD. A non-demo registration sends a single-use verification link via STARTTLS, valid for 15 minutes. The demo omits email delivery. Access cookies expire after 15 minutes. Refresh cookies rotate on use and expire after seven days. Redis must remain reachable for authentication and confirmations.
+The commands prompt for a password. Configure SMTP_HOST, SMTP_PORT, SMTP_FROM and, if authentication is required, SMTP_USER and SMTP_PASSWORD. A non-demo registration sends a single-use verification link via STARTTLS, valid for 15 minutes. The demo omits email delivery. Access cookies expire after 15 minutes. Refresh cookies rotate on use and expire after seven days. Logging out revokes the presented refresh session even if the access token has already expired. Validation responses omit raw submitted field values. Redis must remain reachable for authentication and confirmations.
 
 Sign in as an administrator to set up subjects, weekly classes and plans, then publish approved materials through Knowledge base. For a production rollout use managed secrets, separate migration and runtime privileges and a verified identity provider. Limit upload sizes at the reverse proxy. Avoid collecting sensitive student information before implementing scanning, retention and access review. The browser authenticates with an HttpOnly JWT cookie. HTTPS public URLs enable Secure cookies. Session and confirmation identifiers should never appear in reverse proxy logs.
 
@@ -72,3 +72,6 @@ Watch for overdue Stripe reservations. The application releases hosted holds onl
 ## Build checks
 
 The Verify EduFlow workflow uses an isolated database and synthetic secrets on each run. Ruff checks the Python sources. Compose builds both application images and starts the databases. Alembic checks that the migrations match the ORM. The offline evaluation enforces the specified thresholds for intent, field extraction and retrieval. Tests cover the API and Chromium journeys. Trivy reports high and critical dependency, secret and application image findings in the Actions log. These scans are advisory. Review each finding and address applicable issues before a deployment. The manual Azure workflow is independent of verification. Run it only for a reviewed commit with passing checks.
+
+
+The Telegram polling worker ignores malformed or non-text events, backs off on transient request errors, HTTP 429 and server errors, and retries a failed reply without advancing its update offset. Invalid credentials or a conflicting remote webhook still require operator intervention. Delivery is not exactly-once: a reply failure after a committed business action can require the user to check their existing booking before retrying.

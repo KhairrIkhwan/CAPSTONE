@@ -854,3 +854,163 @@ def test_telegram_notification_window_and_reconnect(monkeypatch):
         assert not history[message]["delivered"]
     assert "Other account private notification" not in history
     assert c.delete(A + "telegram").is_success
+
+
+def test_logout_revokes_refresh_after_access_expiry():
+    from app import auth
+    from app.db import cache
+
+    c = login()
+    refresh = c.cookies["refresh"]
+    value = cache.get("refresh:" + refresh)
+    uid, sid = value.split("|")
+    expired = auth.jwt.encode(
+        {
+            "iss": "eduflow",
+            "aud": "portal",
+            "sub": uid,
+            "jti": sid,
+            "exp": now() - timedelta(seconds=1),
+        },
+        auth.secret,
+        algorithm="HS256",
+    )
+    c.cookies.clear()
+    c.cookies.set("session", expired)
+    c.cookies.set("refresh", refresh)
+    assert c.get(A + "auth/me").status_code == 401
+    assert c.post(A + "auth/logout").is_success
+    assert cache.get("refresh:" + refresh) is None
+    assert cache.get("session:" + sid) is None
+    replay = TestClient(app, headers={"x-eduflow": "1"})
+    replay.cookies.set("refresh", refresh)
+    assert replay.post(A + "auth/refresh").status_code == 401
+    assert replay.post(A + "auth/logout").is_success
+
+
+def test_validation_errors_do_not_echo_credentials():
+    c = TestClient(app, headers={"x-eduflow": "1"})
+    password = "q7X!s"
+    response = c.post(
+        A + "auth/login",
+        json={"email": "test@example.org", "password": password},
+    )
+    assert response.status_code == 422
+    assert password not in response.text
+    assert all(
+        set(error) == {"type", "loc", "msg"} for error in response.json()["detail"]
+    )
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    forbidden = TestClient(app).post(A + "auth/logout")
+    assert forbidden.status_code == 403
+    assert forbidden.headers["cache-control"] == "no-store"
+
+
+def test_role_changes_apply_to_existing_sessions():
+    candidate, admin, superadmin = login(), login("admin"), login("super_admin")
+    uid = candidate.get(A + "auth/me").json()["id"]
+    path = A + "users/" + uid
+    assert candidate.get(A + "admin/dashboard").status_code == 403
+    assert admin.patch(path, json={"role": "admin"}).status_code == 403
+    assert superadmin.patch(path, json={"role": "admin"}).is_success
+    assert candidate.get(A + "auth/me").json()["role"] == "admin"
+    assert candidate.get(A + "admin/dashboard").is_success
+    assert candidate.patch(path, json={"role": "parent"}).status_code == 403
+    assert superadmin.patch(path, json={"role": "parent"}).is_success
+    assert candidate.get(A + "auth/me").json()["role"] == "parent"
+    assert candidate.get(A + "admin/dashboard").status_code == 403
+    assert candidate.post(A + "knowledge/reindex").status_code == 403
+    assert candidate.patch(path, json={"role": "admin"}).status_code == 403
+    assert not workspace(candidate)["users"]
+    assert not workspace(candidate)["events"]
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {},
+        {"update_id": "invalid"},
+        {"update_id": 1, "message": None},
+        {"update_id": 1, "message": {"chat": None}},
+        {"update_id": 1, "message": {"chat": {"type": "private"}}},
+        {
+            "update_id": 1,
+            "message": {"chat": {"type": "private", "id": 12}, "text": None},
+        },
+        {
+            "update_id": 1,
+            "message": {"chat": {"type": "group", "id": 12}, "text": "hello"},
+        },
+        {"update_id": 1, "callback_query": None},
+        {
+            "update_id": 1,
+            "callback_query": {
+                "message": {"chat": {"type": "private", "id": 12}},
+                "from": {"id": 13},
+                "data": "/cancel",
+            },
+        },
+    ],
+)
+def test_telegram_ignores_nontext_and_malformed_updates(update):
+    # No DB or Redis access should be needed for an irrelevant update.
+    assert integrations.process(update, None) == {"ok": True}
+
+
+def test_telegram_poll_retries_network_errors(monkeypatch):
+    offsets, processed, delays = [], [], []
+    update = {"update_id": 123, "message": {}}
+    responses = iter(
+        [
+            integrations.httpx.ConnectError("private connection details"),
+            SimpleNamespace(status_code=503, is_success=False),
+            SimpleNamespace(status_code=429, is_success=False),
+            SimpleNamespace(
+                status_code=200, is_success=True, json=lambda: {"result": [update]}
+            ),
+            SimpleNamespace(
+                status_code=200, is_success=True, json=lambda: {"result": [update]}
+            ),
+            SimpleNamespace(status_code=401, is_success=False),
+        ]
+    )
+
+    def fetch(url, params, timeout):
+        offsets.append(params["offset"])
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    def process(data, db):
+        from fastapi import HTTPException
+
+        processed.append(data["update_id"])
+        if len(processed) == 1:
+            raise HTTPException(502, "Telegram delivery failed")
+
+    monkeypatch.setattr(integrations, "telegram", True)
+    monkeypatch.setattr(integrations.httpx, "get", fetch)
+    monkeypatch.setattr(integrations, "time", SimpleNamespace(sleep=delays.append))
+    monkeypatch.setattr(integrations, "process", process)
+    with pytest.raises(SystemExit, match="Check bot token"):
+        integrations.poll()
+    assert offsets == [0, 0, 0, 0, 0, 124]
+    assert processed == [123, 123]
+    assert delays == [3, 3, 30, 3]
+
+
+def test_refresh_for_missing_account_fails_closed():
+    from app.db import cache
+
+    refresh, sid = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    missing = "missing-" + secrets.token_hex(10)
+    cache.setex("refresh:" + refresh, 60, missing + "|" + sid)
+    cache.setex("session:" + sid, 60, missing)
+    c = TestClient(app, headers={"x-eduflow": "1"})
+    c.cookies.set("refresh", refresh)
+    assert c.post(A + "auth/refresh").status_code == 401
+    assert cache.get("refresh:" + refresh) is None
+    assert cache.get("session:" + sid) is None

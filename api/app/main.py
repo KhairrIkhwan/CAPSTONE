@@ -6,6 +6,7 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 from sqlalchemy import select, text
@@ -85,6 +86,28 @@ async def unavailable(request, exc):
     )
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # Pydantic validation errors may contain raw submitted values, including
+    # credentials or student information. Return only actionable field errors.
+    errors = [
+        {
+            "type": error["type"],
+            "loc": error["loc"],
+            "msg": "Invalid value" if error["type"] == "value_error" else error["msg"],
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse({"detail": errors}, status_code=422)
+
+
+def security_headers(response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 @app.middleware("http")
 async def protect(request: Request, call_next):
     if request.method not in (
@@ -93,7 +116,9 @@ async def protect(request: Request, call_next):
         "OPTIONS",
     ) and not request.url.path.startswith("/api/v1/webhooks/"):
         if request.headers.get("x-eduflow") != "1":
-            return JSONResponse({"detail": "Missing request header"}, status_code=403)
+            return security_headers(
+                JSONResponse({"detail": "Missing request header"}, status_code=403)
+            )
     start = time.perf_counter()
     response = await call_next(request)
     logger.info(
@@ -106,9 +131,7 @@ async def protect(request: Request, call_next):
             )
         )
     )
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+    return security_headers(response)
 
 
 @app.get("/api/health")
