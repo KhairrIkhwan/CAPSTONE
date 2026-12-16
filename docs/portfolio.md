@@ -65,3 +65,43 @@ docker compose -p eduflow-perf -f compose.yaml -f compose.performance.yaml down
 
 The isolated volume persists for repeat runs. Do not use the benchmark on a
 production or shared demo stack.
+
+
+### Observed local benchmark — 16 December 2026
+
+One developer laptop run on the isolated synthetic stack (Windows host,
+Docker Compose; hardware allocation not recorded). Dataset: 36 classes,
+20 students, 20 enrolments and 10 indexed passages. The benchmark completed
+with its correctness checks enabled.
+
+**Catalogue cache comparison** (12 samples per condition):
+
+| Condition | p50 (ms) | p95 (ms) | p99 (ms) | SQL statements per request |
+| --- | ---: | ---: | ---: | ---: |
+| Cold cache | 7.745 | 17.024 | 17.024 | 5 |
+| Warm cache | 2.427 | 3.946 | 3.946 | 1 |
+
+Warm cache reduced median latency by 68.7%, p95 latency by 76.8% and SQL
+statement count by 80%. The catalogue IDs matched. Live occupancy still
+requires a PostgreSQL query.
+
+**Authenticated class-list API** (60 requests per concurrency level):
+
+| Concurrent requests | p50 (ms) | p95 (ms) | p99 (ms) | HTTP 200 | Errors | Successful requests/s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 13.823 | 18.068 | 21.679 | 60 | 0 | 69.36 |
+| 5 | 88.413 | 119.732 | 148.809 | 60 | 0 | 54.28 |
+| 10 | 142.024 | 195.662 | 211.386 | 60 | 0 | 66.44 |
+
+Across the 180 measured requests, all returned HTTP 200. Latency increased
+with concurrency and throughput was not monotonic. This small test does
+not identify a bottleneck or establish maximum capacity.
+
+**Offline RAG**: 27 calls across nine labelled prompts returned the
+expected source 27 times (100% labelled-source hit rate); p50 3.289 ms,
+p95 4.889 ms and p99 8.014 ms. The repeated small set measures retrieval
+regression, not general AI answer accuracy or live provider latency.
+
+Source: developer-supplied CMD output from the benchmark command above.
+Results are a single local run; do not extrapolate to production or claim
+time savings from these measurements.
