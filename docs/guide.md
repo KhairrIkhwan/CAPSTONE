@@ -23,7 +23,7 @@ Open **AI assistant**. Try “Register Aida, Year 5” followed by “Matematik 
 | /cancel | Discards the current draft and leaves existing bookings in place |
 | /support I need to change my lesson time | Sends a request to staff, who reply through Notifications |
 
-To use Telegram after the centre connects a bot, open **Settings**, link the private chat and press Start within five minutes. Continue the draft in either channel. Confirm with the inline button and follow the payment link. Disconnect through Settings if you change accounts.
+To use Telegram after the centre connects a bot, open **Settings**, link the private chat and press Start within five minutes. Continue the draft in either channel. Confirm with the inline button and follow the payment link. Only notifications created after linking are sent to Telegram; earlier notifications stay in the portal. Disconnect through Settings if you change accounts. Reconnecting starts a new notification window.
 
 ## Centre staff
 
