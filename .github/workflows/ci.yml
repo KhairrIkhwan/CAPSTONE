@@ -18,8 +18,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Lint backend and tests
         run: |
-          pipx run --spec ruff==0.17.7 ruff check api/app api/tests api/evaluate.py
-          pipx run --spec ruff==0.17.7 ruff format --check api/app api/tests api/evaluate.py
+          pipx run --spec ruff==0.17.7 ruff check api/app api/tests api/evaluate.py api/performance.py
+          pipx run --spec ruff==0.17.7 ruff format --check api/app api/tests api/evaluate.py api/performance.py
       - name: Scan source and locked dependencies
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -38,6 +38,7 @@ jobs:
           curl --fail --retry 10 --retry-connrefused --retry-delay 2 "$BASE_URL/api/health"
           docker compose exec -T api alembic check
           docker compose exec -T api python evaluate.py --check
+          docker compose exec -T -e PERFORMANCE_ISOLATED=true api python performance.py --check
       - name: Scan backend image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import BytesIO
+from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
@@ -155,8 +156,9 @@ def test_eligibility_and_replay():
 
 
 def test_concurrent_final_seat_and_cache():
-    c1, c2, admin = login(), login(), login("admin")
-    before = workspace(c1)
+    parents = [login() for _ in range(6)]
+    admin = login("admin")
+    before = workspace(parents[0])
     subject = admin.post(
         A + "subjects",
         json={
@@ -179,16 +181,23 @@ def test_concurrent_final_seat_and_cache():
             "capacity": 1,
         },
     ).json()
-    assert slot["id"] in [c["id"] for c in workspace(c2)["classes"]]
-    inputs = [(c, choose(c, slot, 4)) for c in (c1, c2)]
-    with ThreadPoolExecutor(2) as pool:
-        codes = list(
-            pool.map(
-                lambda pair: pair[0].post(A + "enrolments", json=pair[1]).status_code,
-                inputs,
-            )
-        )
-    assert sorted(codes) == [201, 409]
+    assert slot["id"] in [c["id"] for c in workspace(parents[1])["classes"]]
+    inputs = [(c, choose(c, slot, 4)) for c in parents]
+    barrier = Barrier(len(inputs), timeout=15)
+
+    def reserve(pair):
+        client, data = pair
+        barrier.wait()
+        return client.post(A + "enrolments", json=data).status_code
+
+    with ThreadPoolExecutor(len(inputs)) as pool:
+        codes = list(pool.map(reserve, inputs))
+    assert sorted(codes) == [201] + [409] * (len(inputs) - 1)
+    assert sum(len(workspace(c)["enrolments"]) for c in parents) == 1
+    remaining = next(
+        c for c in workspace(parents[0])["classes"] if c["id"] == slot["id"]
+    )
+    assert remaining["available"] == 0
 
 
 def test_failed_payment_and_expiry():
