@@ -95,3 +95,69 @@ test("booking countdown expires and review renews the proposal", async ({
   await expect(page.getByRole("timer")).toBeVisible();
   await expect(page.getByRole("button", { name: "Confirm booking" })).toBeEnabled();
 });
+
+test("password login rejects incorrect credentials and survives reload", async ({
+  page,
+}) => {
+  const email = "acceptance" + Date.now() + "@example.org";
+  const password = "ExamplePass_" + Date.now();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByText("Register as a parent").click();
+  await page.getByLabel("Full name").fill("Acceptance Parent");
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByText(/Welcome back, Acceptance/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password").fill("IncorrectPassword");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Incorrect email or password");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText(/Welcome back, Acceptance/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Welcome back, Acceptance/)).toBeVisible();
+  await expect(page.locator("nav").getByRole("button", { name: "My children" })).toBeVisible();
+  await expect(page.locator("nav").getByRole("button", { name: "Accounts" })).toHaveCount(0);
+});
+
+test("demo role navigation separates parent, admin and super admin", async ({
+  page,
+}) => {
+  const nav = page.locator("nav");
+  const accounts = nav.getByRole("button", { name: "Accounts" });
+  const students = nav.getByRole("button", { name: "Students" });
+  const activity = nav.getByRole("button", { name: "Activity" });
+  const family = nav.getByRole("button", { name: "My children" });
+  await expect(family).toBeVisible();
+  await expect(students).toHaveCount(0);
+  await expect(activity).toHaveCount(0);
+  await expect(accounts).toHaveCount(0);
+
+  await page.locator(".demo").click();
+  await page.getByRole("button", { name: "Admin", exact: true }).click();
+  await expect(page.getByText("Tuition overview")).toBeVisible();
+  await expect(students).toBeVisible();
+  await expect(activity).toBeVisible();
+  await expect(accounts).toHaveCount(0);
+  await expect(family).toHaveCount(0);
+
+  await page.locator(".demo").click();
+  await page.getByRole("button", { name: "Super admin", exact: true }).click();
+  await expect(accounts).toBeVisible();
+
+  await page.locator(".demo").click();
+  await page.getByRole("button", { name: "Parent", exact: true }).click();
+  await expect(page.getByText(/Welcome back, Nadia/)).toBeVisible();
+  await expect(family).toBeVisible();
+  await expect(students).toHaveCount(0);
+  await expect(activity).toHaveCount(0);
+  await expect(accounts).toHaveCount(0);
+});
