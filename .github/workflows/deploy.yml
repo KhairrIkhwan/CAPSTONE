@@ -8,10 +8,31 @@ on:
         description: Azure deployment environment
 permissions:
   contents: read
-  id-token: write
+  actions: read
 concurrency: azure-eduflow
 jobs:
+  verify-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a verified main commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Deploy only from main."
+            exit 1
+          fi
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -f per_page=100 |
+            jq -e --arg sha "$GITHUB_SHA" 'any(.workflow_runs[]; .head_sha == $sha and .status == "completed" and .conclusion == "success")' >/dev/null ||
+            { echo "::error::The selected commit needs a successful Verify EduFlow push run on main."; exit 1; }
   deploy:
+    needs: verify-release
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     env:

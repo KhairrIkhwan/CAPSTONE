@@ -42,7 +42,7 @@ Set server variables in .env or the deployment secret store. Recreate the API af
 
 ## Run on Azure
 
-The deployment workflow updates existing infrastructure and must be manually triggered. It does not provision billable resources. Use a protected GitHub environment and a reviewed commit with a passing verification run.
+The deployment workflow updates existing infrastructure and must be manually triggered. It does not provision resources. Its release gate rejects non-main refs and requires a successful Verify EduFlow push run for the exact selected commit before Azure authentication or updates. Use a protected GitHub environment and review advisory scan findings separately. See [Phase 16 deployment checklist](deployment.md) for subscription/budget approval, infrastructure preparation, smoke tests and cleanup.
 
 1. Create an Azure Container Registry, a Container Apps environment connected to a Log Analytics workspace and two apps. The web app uses external HTTPS ingress targeting port 3000. The API uses internal ingress targeting 8100. Both apps need managed identity access to pull from the registry. Use a single API replica during initial migration.
 2. Prepare Azure Database for PostgreSQL Flexible Server. Allow the vector extension and enable it in the application database. Configure encrypted connections to PostgreSQL and Azure Managed Redis. Provide DATABASE_URL, REDIS_URL, PUBLIC_URL, SECRET_KEY and DEMO_MODE=false to the API through secret references and application settings. Verify database network access from the app environment. Keep tuition and student data out of the image.
