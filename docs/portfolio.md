@@ -118,3 +118,7 @@ delivery windows. Run the existing Verify EduFlow workflow for the exact
 commit under review; the security scans are advisory and findings require
 review. These targeted automated checks do not replace an independent
 penetration test, privacy assessment or live-provider validation.
+
+## Phase 15 — Final system and acceptance testing
+
+See the [acceptance checklist and release gate](acceptance.md) for the requirement-to-test mapping, recorded local evidence, final workflow verification and explicit external-validation limits. The historical counts above describe the earlier baseline, not the final suite.

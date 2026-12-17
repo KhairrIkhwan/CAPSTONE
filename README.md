@@ -4,7 +4,7 @@
 
 EduFlow replaces manual tuition intake over messaging with a family portal and a shared English and Malay assistant. A parent can register several children, check live classes, choose a monthly package, review the server-calculated total and pay. A successful payment confirms the enrolment, updates the administrator's dashboard and notifies the family.
 
-[Capstone report](docs/capstone.md) · [User guide](docs/guide.md) · [Watch the 44-second demo](docs/tuition-demo.webm) · [Administrator view](docs/admin.png) · [Testing and limitations](docs/portfolio.md)
+[Capstone report](docs/capstone.md) · [User guide](docs/guide.md) · [Watch the 44-second demo](docs/tuition-demo.webm) · [Administrator view](docs/admin.png) · [Testing and limitations](docs/portfolio.md) · [Final acceptance checklist](docs/acceptance.md)
 
 ![Parent portal with weekly lessons, children and payment records](docs/dashboard.png)
 
