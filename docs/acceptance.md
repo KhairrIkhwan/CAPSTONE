@@ -21,7 +21,11 @@ Baseline: Phase 14 merged in [PR #6](https://github.com/KhairrIkhwan/CAPSTONE/pu
 | AT-11 | Catalogue caching and controlled concurrency | [Phase 13 measured benchmark](portfolio.md#phase-13--performance-and-concurrency-benchmark): 180/180 successful HTTP responses, 27/27 labelled retrieval hits | CI performance correctness checks, not production capacity |
 | AT-12 | Mobile navigation and policy citations | Existing Chromium mobile journey | Existing browser test |
 
-All final verification entries are **pending the Phase 15 workflow result** for the exact reviewed commit. Existing results are not automatically final results.
+### Phase 15 final automated result — 18 December 2026 (MYT)
+
+PR #7 was merged after both checks passed on corrected commit `e790cce016a7e50c0c45e53a624bab4329af1e1d`. [Push verification](https://github.com/KhairrIkhwan/CAPSTONE/actions/runs/50159818089) and [pull request verification](https://github.com/KhairrIkhwan/CAPSTONE/actions/runs/50159828825) concluded successfully. The push job recorded 46 backend tests, two frontend unit tests and six browser journeys passed (54 total), as well as successful build, health, migration, offline evaluation and performance steps. The prior run's only failed browser test was a selector matching two alert elements; the corrected test targets the sign-in form.
+
+Status: automated regression gate passed and PR merged (`ca7a0fe08a90e03f8e3803f44a1f6d7ebd871093`). This is evidence of developer/demo acceptance, not external stakeholder or production sign-off. A fresh verification is required for each deployment commit; advisory scan findings still require review.
 
 ## Recorded local evidence (17 December 2026, MYT)
 

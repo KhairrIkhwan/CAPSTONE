@@ -36,7 +36,7 @@ The design follows [PostgreSQL row locking](https://www.postgresql.org/docs/17/e
 | 09–11, language and actions | [Langflow prototype](../ai-prototypes/langflow/README.md), [retrieval](../api/app/retrieval.py), [state graph](../api/app/assistant.py) and [evaluation set](../api/evaluation.json) | Model-backed results on new examples and manual citation grading |
 | 12–13, channels and performance | [Telegram adapter](../api/app/integrations.py), shared drafts, short-lived account links, versioned Redis cache and test doubles | Real bot delivery, larger catalogues and peak demand |
 | 14–15, verification and release | [Integration suite](../api/tests/test_tuition.py), [browser tests](../web/e2e/tuition.spec.ts), [verification workflow](../.github/workflows/ci.yml) and [results](portfolio.md) | Independent security assessment and a controlled load test |
-| 16, deployment | [Azure delivery workflow](../.github/workflows/deploy.yml) and [operations manual](operations.md) | Approved budget, managed resources, environment protection, rollout and recovery exercise |
+| 16, deployment | [Local Docker deployment](deployment.md) selected for submission; optional [Azure delivery workflow](../.github/workflows/deploy.yml) retained | Final local smoke check and isolated restore; cloud provisioning deferred by owner |
 | 17, presentation and documentation | [Walkthrough](tuition-demo.webm), [presentation](presentation.html), [user guide](guide.md) and this report | Centre feedback and institution-specific submission requirements |
 
 ### Acceptance criteria
