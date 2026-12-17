@@ -111,7 +111,10 @@ def renew(request: Request, response: Response, db: DB):
         raise HTTPException(401, "Please sign in again")
     uid, sid = value.split("|")
     cache.delete("session:" + sid)
-    return issue(db.get(User, uid), response)
+    user = db.get(User, uid)
+    if not user:
+        raise HTTPException(401, "Please sign in again")
+    return issue(user, response)
 
 
 def current(request: Request, db: DB):
@@ -126,7 +129,7 @@ def current(request: Request, db: DB):
         )
         if cache.get("session:" + data["jti"]) == data["sub"]:
             user = db.get(User, data["sub"])
-            if user and user.enabled:
+            if user and user.enabled and user.verified:
                 request.state.sid = data["jti"]
                 return user
     except jwt.InvalidTokenError:
@@ -259,9 +262,25 @@ def me(user: Actor):
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, user: Actor):
-    cache.delete("session:" + request.state.sid)
-    cache.delete("refresh:" + request.cookies.get("refresh", ""))
+def logout(request: Request, response: Response):
+    # Logout must revoke a surviving refresh session even if the access JWT
+    # has expired. An absent or invalid cookie is safe to discard.
+    value = cache.getdel("refresh:" + request.cookies.get("refresh", ""))
+    if value:
+        _, sid = value.split("|")
+        cache.delete("session:" + sid)
+    try:
+        data = jwt.decode(
+            request.cookies.get("session", ""),
+            secret,
+            algorithms=["HS256"],
+            audience="portal",
+            issuer="eduflow",
+            options={"require": ["exp", "sub", "jti"], "verify_exp": False},
+        )
+        cache.delete("session:" + data["jti"])
+    except jwt.InvalidTokenError:
+        pass
     response.delete_cookie("session")
     response.delete_cookie("refresh")
     return {"ok": True}

@@ -105,3 +105,16 @@ regression, not general AI answer accuracy or live provider latency.
 Source: developer-supplied CMD output from the benchmark command above.
 Results are a single local run; do not extrapolate to production or claim
 time savings from these measurements.
+
+## Phase 14 — Targeted security and reliability regression checks
+
+The integration suite verifies server-side family isolation, current-role
+authorization after permission changes, refresh rotation and logout after
+access expiry, private response headers, validation error redaction, signed
+payment events, payment state after attempted prompt injection, confirmation
+expiry and replay, and concurrent capacity checks. Telegram tests cover
+malformed/non-text updates, account unlinking, retry backoff and notification
+delivery windows. Run the existing Verify EduFlow workflow for the exact
+commit under review; the security scans are advisory and findings require
+review. These targeted automated checks do not replace an independent
+penetration test, privacy assessment or live-provider validation.

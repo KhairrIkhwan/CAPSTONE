@@ -3,7 +3,7 @@ RUN apk upgrade --no-cache && apk add --no-cache libstdc++ ca-certificates
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt
 COPY --chown=10001:10001 app app
 COPY --chown=10001:10001 migrations migrations
 COPY --chown=10001:10001 alembic.ini .
