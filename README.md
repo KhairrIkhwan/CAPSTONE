@@ -10,6 +10,8 @@ EduFlow replaces manual tuition intake over messaging with a family portal and a
 
 ## Run locally
 
+Local Docker Compose is the selected CAPSTONE deployment. [Deployment instructions and acceptance](docs/deployment.md). Azure hosting is deferred.
+
 Install Python 3 and Docker Compose v2. From a fresh clone run
 
 ```sh
@@ -17,7 +19,7 @@ python3 setup.py
 docker compose up --build --wait
 ```
 
-Open [the family portal](http://localhost:3001), [Swagger UI](http://localhost:3001/api/docs) or [the health check](http://localhost:3001/api/health). Stop the stack with `docker compose down`. The database volume persists. The setup script creates random local secrets and leaves existing configuration alone.
+Open [the family portal](http://localhost:3001), [Swagger UI](http://localhost:3001/api/docs) or [the health check](http://localhost:3001/api/health). The web port is bound to IPv4 loopback for same-laptop demonstrations. Stop the stack with `docker compose stop`. The database volume persists. The setup script creates random local secrets and leaves existing configuration alone.
 
 **The default demo is a shared fictional workspace.** Anyone with access can switch roles. Keep it private, use synthetic information and never reuse a demo database for real families. With no provider keys, the bilingual rules, local pgvector search and payment simulator run offline. Demo payments do not contact Stripe. Live Stripe credentials are unsupported.
 

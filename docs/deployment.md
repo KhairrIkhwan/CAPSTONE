@@ -1,8 +1,57 @@
-# Phase 16 — Azure deployment readiness
+# Phase 16 — Local Docker deployment
+
+## Selected deployment target — 18 December 2026 (MYT)
+
+The project owner selected **local Docker Compose deployment** for CAPSTONE demonstration and submission instead of paid or trial Azure hosting. The core application and data remain on the existing laptop. No Azure account, subscription, payment card, public endpoint or cloud resources are required. External OpenAI or other provider requests may still consume their own credits.
+
+Azure deployment preparation is retained in the repository as an optional future capability, not a completed cloud rollout. Phase 15 automated evidence is recorded in [acceptance.md](acceptance.md).
+
+## Local topology
+
+| Service | Runtime | Access |
+| --- | --- | --- |
+| Web | Next.js container | http://localhost:3001 (IPv4 loopback only) |
+| API | FastAPI container | Internal Compose network, port 8100; web proxies /api |
+| Database | PostgreSQL 17 with pgvector | Internal network; persistent named volume |
+| Cache | Redis | Internal network |
+| Verification | GitHub Actions | Disposable CI stack, separate from local data |
+
+The web port is bound to 127.0.0.1 to avoid intentionally exposing the shared demo over the LAN. Demonstrate in the browser on the same laptop. Keep the existing .env private; do not publish the shared demo or copy real family records into it.
+
+## Start on the existing Windows laptop
+
+Open Docker Desktop and use CMD in the repository root. Pull the reviewed code through GitHub Desktop. If application images already exist, apply the Compose configuration without a rebuild:
+
+```cmd
+docker compose up -d --no-build --wait
+docker compose ps
+curl -f http://localhost:3001/api/health
+```
+
+For a fresh clone only, generate local config with `python setup.py` and run `docker compose up -d --build --wait`. The usual database volume persists across ordinary stop/start; do not run `down -v` or prune volumes. If images are missing, build them normally. Do not change provider keys solely for deployment; keep synthetic data and use simulated payments.
+
+Open [EduFlow AI](http://localhost:3001), verify the dashboard and inspect a previously paid booking and its downloadable PDF receipt. The simulated payment record is not a real financial transaction. On shutdown, run `docker compose stop` before closing Docker Desktop; the next startup uses `docker compose up -d --wait`.
+
+## Local deployment acceptance
+
+| ID | Check | Status |
+| --- | --- | --- |
+| LOC-01 | Existing Compose stack and demo data | Previously demonstrated on developer laptop |
+| LOC-02 | Exact release CI | Pending Phase 16 checks |
+| LOC-03 | Web bound to localhost only | Configuration implemented; confirm with compose ps after pulling |
+| LOC-04 | API health (PostgreSQL and Redis) | Pending final local response |
+| LOC-05 | Existing dashboard and paid booking/receipt accessible | Prior evidence recorded in acceptance.md; final smoke check pending |
+| LOC-06 | Cloud account and resource provisioning | Deferred by owner; not required for selected local demo |
+
+Rehearse database restore on separate storage before real-world use. Local demonstration is not production or external stakeholder acceptance.
+
+---
+
+# Optional future Azure readiness (deferred)
 
 ## Status
 
-The repository is ready for **deployment preparation**, not a deployed service. No Azure resources have been created, paid services enabled, provider keys transferred, public URL issued or cloud smoke test run. Phase 15 automated verification is recorded in [acceptance.md](acceptance.md). The deployment workflow is manually invoked and has an exact-commit verification gate. A university/portfolio demo must remain synthetic and access-restricted; public hosting of the shared demo workspace is inappropriate.
+The Azure workflow supports deployment preparation only, not a deployed cloud service. No Azure resources have been created, paid services enabled, provider keys transferred, public URL issued or cloud smoke test run. Phase 15 automated verification is recorded in [acceptance.md](acceptance.md). The deployment workflow is manually invoked and has an exact-commit verification gate. A university/portfolio demo must remain synthetic and access-restricted; public hosting of the shared demo workspace is inappropriate.
 
 ## 1. Confirm account and budget before provisioning
 
