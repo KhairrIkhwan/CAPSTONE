@@ -15,11 +15,15 @@ export function Brand() {
 export function Login({
   config,
   complete,
+  embedded = false,
+  initialRegister = false,
 }: {
   config: Config;
   complete: (u: User) => void;
+  embedded?: boolean;
+  initialRegister?: boolean;
 }) {
-  const [register, setRegister] = useState(false),
+  const [register, setRegister] = useState(initialRegister),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   async function login(e: FormEvent<HTMLFormElement>) {
@@ -31,7 +35,7 @@ export function Login({
         register ? "auth/register" : "auth/login",
         Object.fromEntries(new FormData(e.currentTarget)),
       );
-      if (result.verify) setError("Check your email for a verification link.");
+      if (result.verify) setError("Check your email for a verification link. Return to this browser to continue.");
       else complete(result);
     } catch (e) {
       setError((e as Error).message);
@@ -40,7 +44,7 @@ export function Login({
     }
   }
   return (
-    <div className="min-h-screen grid place-items-center p-4">
+    <div className={embedded ? "" : "min-h-screen grid place-items-center p-4"}>
       <section className="card p-8 w-full max-w-[420px]">
         <Brand />
         <h1 className="mt-8 mb-5">
@@ -62,6 +66,8 @@ export function Login({
             <input
               name="password"
               type="password"
+              maxLength={128}
+              autoComplete={register ? "new-password" : "current-password"}
               minLength={8}
               required
               placeholder="At least 8 characters"

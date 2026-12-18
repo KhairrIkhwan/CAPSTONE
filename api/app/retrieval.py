@@ -249,6 +249,7 @@ def rank_passages(rows, question, query, overview=False):
 
 
 class State(TypedDict, total=False):
+    public: bool
     db: Session
     chat: Conversation
     question: str
@@ -261,12 +262,16 @@ class State(TypedDict, total=False):
 
 def retrieve(state: State):
     db, chat, q = state["db"], state["chat"], state["question"]
-    history = db.scalars(
-        select(Turn)
-        .filter_by(conversation=chat.id)
-        .order_by(Turn.created_at.desc())
-        .limit(3)
-    ).all()[::-1]
+    history = (
+        []
+        if state.get("public")
+        else db.scalars(
+            select(Turn)
+            .filter_by(conversation=chat.id)
+            .order_by(Turn.created_at.desc())
+            .limit(3)
+        ).all()[::-1]
+    )
     query = q
     if (
         history
@@ -283,7 +288,11 @@ def retrieve(state: State):
         select(Passage.body, Source.title, Source.id, distance)
         .join(Source, Passage.source == Source.id)
         .where(
-            Passage.model == embedding_model, Source.active, Source.scope == "family"
+            Passage.model == embedding_model,
+            Source.active,
+            Source.scope.in_(
+                ["public"] if state.get("public") else ["family", "public"]
+            ),
         )
     )
     if chat.collection:

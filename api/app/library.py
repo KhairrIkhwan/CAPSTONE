@@ -39,7 +39,7 @@ def extract(file):
 def articles(user: Actor, db: DB):
     documents = select(Source).where(Source.active)
     if user.role == "parent":
-        documents = documents.where(Source.scope == "family")
+        documents = documents.where(Source.scope.in_(["family", "public"]))
     return db.scalars(documents.order_by(Source.created_at.desc())).all()
 
 
@@ -49,6 +49,7 @@ def publish(
     db: DB,
     title: str = Form(min_length=2, max_length=120),
     body: str = Form(""),
+    public: bool = Form(False),
     file: UploadFile | None = None,
 ):
     throttle("upload:" + user.id, 12)
@@ -66,6 +67,7 @@ def publish(
         title=title.strip(),
         body=text.strip(),
         kind=kind,
+        scope="public" if public else "family",
     )
     index(db, src)
     audit(db, user, None, "Published " + title)

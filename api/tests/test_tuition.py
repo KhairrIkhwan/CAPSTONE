@@ -1014,3 +1014,111 @@ def test_refresh_for_missing_account_fails_closed():
     assert c.post(A + "auth/refresh").status_code == 401
     assert cache.get("refresh:" + refresh) is None
     assert cache.get("session:" + sid) is None
+
+
+def test_guest_consultation_and_authenticated_draft_transfer():
+    c = TestClient(app, headers={"x-eduflow": "1"})
+    other = TestClient(app, headers={"x-eduflow": "1"})
+    url = A + "guest/chat"
+    assert c.get(A + "workspace").status_code == 401
+    plans = c.post(url, json={"question": "Show monthly plans and fees"})
+    assert plans.is_success and "RM 120" in plans.json()["answer"]
+    policy = c.post(url, json={"question": "What is the refund policy?"})
+    assert policy.is_success and policy.json()["citations"]
+    assert c.post(
+        url, json={"question": "Register PrivateName, Year 5, Mathematics, Basic"}
+    ).json()["registration"]
+    assert (
+        c.post(url, json={"question": "/confirm invalid"}).json().get("reference")
+        is None
+    )
+    assert c.post(A + "guest/claim", json={}).status_code == 401
+    for client in (c, other):
+        assert client.post(
+            A + "auth/register",
+            json={
+                "name": "Guest Parent",
+                "email": secrets.token_hex(8) + "@example.org",
+                "password": secrets.token_hex(12),
+            },
+        ).is_success
+    assert not other.post(A + "guest/claim", json={}).json()["transferred"]
+    assert c.post(A + "guest/claim", json={}).json()["transferred"]
+    assert not c.post(A + "guest/claim", json={}).json()["transferred"]
+    result = say(c, "/resume")
+    assert result.is_success and "name" in result.json()["answer"].lower()
+    assert not workspace(c)["students"]
+    assert not workspace(c)["enrolments"]
+
+
+def test_public_knowledge_requires_explicit_publication():
+    admin = login("admin")
+    guest_client = TestClient(app, headers={"x-eduflow": "1"})
+    title = "Private family guide " + secrets.token_hex(4)
+    doc = admin.post(
+        A + "knowledge/documents",
+        data={
+            "title": title,
+            "body": "Refund policy for internal family members: confidential special arrangement.",
+        },
+    ).json()
+    try:
+        answer = guest_client.post(
+            A + "guest/chat", json={"question": "What is the refund policy?"}
+        ).json()
+        assert all(c["title"] != title for c in answer["citations"])
+    finally:
+        admin.delete(A + "knowledge/documents/" + doc["id"])
+
+
+def test_telegram_guest_link_requires_authenticated_parent_and_chat_confirmation(
+    monkeypatch,
+):
+    from sqlalchemy import select
+
+    from app.auth import User
+    from app.db import cache
+
+    monkeypatch.setattr(integrations, "telegram", True)
+    monkeypatch.setattr(integrations, "origin", "https://example.org")
+    sent = []
+    monkeypatch.setattr(
+        integrations,
+        "send",
+        lambda cid, text, buttons=None: sent.append((cid, text, buttons)),
+    )
+    cid = int(time.time_ns() % 10**12)
+    guest_update = {
+        "update_id": cid,
+        "message": {"chat": {"type": "private", "id": cid}, "text": "/register"},
+    }
+    with Session(engine) as db:
+        integrations.process(guest_update, db)
+    code = sent[-1][2][0]["url"].split("=")[1]
+    anonymous = TestClient(app, headers={"x-eduflow": "1"})
+    assert (
+        anonymous.post(A + "telegram/guest-link", json={"code": code}).status_code
+        == 401
+    )
+    parent = login()
+    uid = parent.get(A + "auth/me").json()["id"]
+    assert parent.post(A + "telegram/guest-link", json={"code": code}).is_success
+    command = sent[-1][2][0]["callback_data"]
+    assert (
+        parent.post(A + "telegram/guest-link", json={"code": code}).status_code == 400
+    )
+    with Session(engine) as db:
+        assert db.get(User, uid).telegram_id is None
+        integrations.process(
+            {
+                "update_id": cid + 1,
+                "callback_query": {
+                    "from": {"id": cid},
+                    "message": {"chat": {"type": "private", "id": cid}},
+                    "data": command,
+                },
+            },
+            db,
+        )
+        assert db.scalar(select(User).filter_by(id=uid)).telegram_id == str(cid)
+    assert not cache.exists("telegram:accept:" + command.split()[1])

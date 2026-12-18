@@ -19,6 +19,7 @@ test.beforeEach(async ({ page }) => {
       });
     });
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Open demo workspace" }).click();
   await expect(page.getByText(/Welcome back, Nadia/)).toBeVisible();
 });
 test("Malay chat to payment, receipt, notification and admin dashboard", async ({
@@ -157,9 +158,26 @@ test("demo role navigation separates parent, admin and super admin", async ({
 
   await page.locator(".demo").click();
   await page.getByRole("button", { name: "Parent", exact: true }).click();
+  await page.getByRole("button", { name: "Open demo workspace" }).click();
   await expect(page.getByText(/Welcome back, Nadia/)).toBeVisible();
   await expect(family).toBeVisible();
   await expect(students).toHaveCount(0);
   await expect(activity).toHaveCount(0);
   await expect(accounts).toHaveCount(0);
+});
+
+
+test("anonymous web consultation before parent registration", async ({page}) => {
+  await page.getByRole("button", {name: "Sign out"}).click();
+  await expect(page.getByText("Guest tuition assistant")).toBeVisible();
+  await page.getByRole("button", {name: "Show monthly plans and fees"}).click();
+  await expect(page.getByText(/Basic.*RM 120/)).toBeVisible();
+  await page.getByRole("button", {name: "Ready to register?"}).click();
+  await page.getByRole("button", {name: "Register here"}).click();
+  await page.getByLabel("Full name").fill("Guest Browser");
+  await page.getByLabel("Email", {exact: true}).fill("guest" + Date.now() + "@example.org");
+  await page.getByLabel("Password").fill("GuestPass_" + Date.now());
+  await page.getByRole("button", {name: "Create account"}).click();
+  await expect(page.getByText("Parent portal")).toBeVisible();
+  await expect(page.getByRole("heading", {name: "AI assistant"})).toBeVisible();
 });

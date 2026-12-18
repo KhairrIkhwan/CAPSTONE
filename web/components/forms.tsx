@@ -617,6 +617,10 @@ export function ArticleForm({ run }: { run: Run }) {
         All families can read published material. Exclude personal records. An
         uploaded file replaces typed text.
       </p>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" name="public" value="true" className="!w-auto" />
+        Also publish to anonymous guest chat
+      </label>
       <Button>Publish source</Button>
     </form>
   );

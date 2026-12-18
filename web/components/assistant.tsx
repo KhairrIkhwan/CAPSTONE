@@ -122,6 +122,7 @@ export default function Assistant({
                 "What is the refund policy?",
                 "Senaraikan pakej dan yuran",
                 "Check payment status",
+                "/resume",
               ].map((s) => (
                 <Button
                   key={s}
