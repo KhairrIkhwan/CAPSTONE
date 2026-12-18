@@ -68,6 +68,9 @@ export default function Page() {
     [mobile, setMobile] = useState(false);
   const [initialForm, setInitialForm] = useState<"register" | "login">();
   const [portalForm, setPortalForm] = useState(false);
+  const [telegramLink, setTelegramLink] = useState("");
+  const [linkSent, setLinkSent] = useState(false);
+  const [linkError, setLinkError] = useState("");
   const [reference, setReference] = useState(""),
     [slot, setSlot] = useState<Slot>(),
     [child, setChild] = useState<Child>(),
@@ -107,18 +110,9 @@ export default function Page() {
       }
       const account = await api<User>("auth/me").catch(() => null);
       if (account) {
-        const draft = await api<{transferred: boolean}>("guest/claim", {}).catch(() => ({transferred: false}));
         const link = localStorage.getItem("telegram-guest-link");
-        if (link) {
-          try {
-            await api("telegram/guest-link", {code: link});
-            setNotice("Confirm the account link in your Telegram chat.");
-          } catch(e) {
-            setNotice((e as Error).message);
-          } finally {
-            localStorage.removeItem("telegram-guest-link");
-          }
-        }
+        const draft = link ? {transferred: false} : await api<{transferred: boolean}>("guest/claim", {}).catch(() => ({transferred: false}));
+        if (link) setTelegramLink(link);
         await refresh();
         if (draft.transferred || link || sessionStorage.getItem("continue-chat")) {
           setView("AI assistant");
@@ -227,6 +221,46 @@ export default function Page() {
             <p className="mt-4 animate-pulse">Loading workspace…</p>
           )}
         </div>
+      </main>
+    );
+  if (user && telegramLink)
+    return (
+      <main className="min-h-screen grid place-items-center p-4">
+        <section className="card stack p-8 w-full max-w-[440px]">
+          <Brand />
+          <h1>Continue in Telegram</h1>
+          {linkSent ? (
+            <>
+              <p>Return to your original Telegram chat and tap Link my account. Then type /resume to continue booking.</p>
+              <Button onClick={() => {setTelegramLink(""); setView("AI assistant");}}>Open parent portal</Button>
+            </>
+          ) : (
+            <>
+              <p>You are signed in as <strong>{user.email}</strong>. Link only if this is the intended parent account.</p>
+              {linkError && <p role="alert">{linkError}</p>}
+              {user.role === "parent" && !user.email.endsWith("@demo.invalid") &&
+                <Button disabled={busy} onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await api("telegram/guest-link", {code: telegramLink});
+                    localStorage.removeItem("telegram-guest-link");
+                    setLinkSent(true);
+                  } catch(e) {setLinkError((e as Error).message);}
+                  finally {setBusy(false);}
+                }}>Continue with this account</Button>}
+              <Button variant="outline" disabled={busy} onClick={async () => {
+                try {
+                  await api("auth/logout", {});
+                  location.replace("/?auth=register");
+                } catch(e) {setLinkError((e as Error).message);}
+              }}>Use another account</Button>
+              <button className="link" onClick={() => {
+                localStorage.removeItem("telegram-guest-link");
+                setTelegramLink("");
+              }}>Cancel Telegram linking</button>
+            </>
+          )}
+        </section>
       </main>
     );
   if ((!user || !data) && portalForm)
@@ -664,6 +698,9 @@ export default function Page() {
                     </dd>
                   </div>
                 </dl>
+                <Button variant="outline" asChild>
+                  <a href="/chat" target="_blank" rel="noopener noreferrer">Open public tuition chat</a>
+                </Button>
                 {config.telegram && (
                   <Button
                     variant="outline"

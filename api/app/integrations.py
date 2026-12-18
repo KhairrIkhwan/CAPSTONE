@@ -225,11 +225,14 @@ def process(update, db):
                 cache.delete("latest:" + uid)
                 target.telegram_id = cid
                 target.telegram_linked_at = now()
+                transferred = guest.transfer(db, target, "tg:" + cid)
                 db.commit()
                 reply = (
                     "Connected. Ask a question about your EduFlow AI sources. "
                     "Only new notifications will be sent here."
                 )
+                if transferred:
+                    reply += " Type /resume to continue your guest tuition selection."
     elif user:
         try:
             if callback and re.fullmatch(r"/paydemo EF-[A-F0-9]{8}", question):
@@ -312,6 +315,8 @@ def process(update, db):
         try:
             result = guest.consult(db, "tg:" + cid, question)
             reply = result["answer"]
+            if result.get("registration"):
+                reply += "\nUse the secure form to create a parent account or sign in with your email and password. Return here to confirm the link and continue booking."
             if result.get("registration") or question.lower() in ("/start", "/help"):
                 buttons = guest_buttons(cid)
                 if not origin.startswith("https://"):
