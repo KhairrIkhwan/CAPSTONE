@@ -1,4 +1,5 @@
 import hmac
+import json
 import os
 import re
 import secrets
@@ -6,12 +7,12 @@ import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from . import assistant, guest, payments
-from .auth import Actor, User, origin, throttle
+from .auth import Actor, Register, User, hasher, origin, throttle
 from .db import DB, Session, cache, engine, now
 from .models import Notification
 from .receipts import render_receipt
@@ -92,6 +93,111 @@ def send(cid, text, buttons=None):
         f"https://api.telegram.org/bot{token}/sendMessage", json=body, timeout=10
     )
     response.raise_for_status()
+
+
+def demo_registration(db, cid, question, message):
+    """Local demo only. Never route registration replies through the AI."""
+    key = "telegram:registration:" + cid
+    command = question.lower()
+    is_password = command == "/password" or command.startswith("/password ")
+    if is_password:
+        # Remove the credential before doing anything else. Deletion cannot
+        # undo transmission to Telegram, so only disposable demo passwords
+        # are permitted and a failed deletion blocks account creation.
+        if type(message.get("message_id")) is not int:
+            return "Password submission could not be protected. Try the website form."
+        try:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{token}/deleteMessage",
+                json={"chat_id": cid, "message_id": message["message_id"]},
+                timeout=10,
+            )
+            response.raise_for_status()
+            if not response.json().get("ok"):
+                return "Could not delete that message. Use the website form instead."
+        except (httpx.HTTPError, ValueError):
+            return "Could not delete that message. Use the website form instead."
+    if os.getenv("DEMO_MODE") != "true":
+        cache.delete(key)
+        return "Use the secure website registration form." if is_password else None
+    if command == "/register":
+        throttle("telegram:register-start:" + cid, 5)
+        cache.setex(key, 900, json.dumps({"step": "name"}))
+        return (
+            "Let's create your demo parent account here. "
+            "Use fictional details and a unique disposable test password. "
+            "Telegram bot messages are not end-to-end encrypted. "
+            "What is your full name? (/cancel to stop, /website for the form)"
+        )
+    raw = cache.get(key)
+    if command in ("/cancel", "/website"):
+        cache.delete(key)
+        return "Registration cancelled." if raw and command == "/cancel" else None
+    if not raw:
+        return (
+            "Registration expired. Type /register to begin again."
+            if is_password
+            else None
+        )
+    throttle("telegram:registration-step:" + cid, 20)
+    state = json.loads(raw)
+    if is_password and state["step"] != "password":
+        return "Please complete the name and email steps first."
+    if state["step"] == "name":
+        if question.startswith("/") or not 1 <= len(question) <= 80:
+            return "Enter your full name (1–80 characters), or /cancel."
+        state.update(step="email", name=question)
+        cache.setex(key, 900, json.dumps(state))
+        return "What is your email address? You can use it to sign in on the website."
+    if state["step"] == "email":
+        try:
+            validated = Register(
+                name=state["name"], email=question, password="temporary-validation"
+            )
+        except ValidationError:
+            return "Enter a valid email address."
+        state.update(step="password", email=str(validated.email).lower())
+        cache.setex(key, 900, json.dumps(state))
+        return (
+            "Create a unique demo password, 8–128 characters. "
+            "Send /password followed by your disposable password. "
+            "I will try to delete the message immediately. Never reuse a real password."
+        )
+    if not is_password:
+        return "For your safety, use /password followed by a disposable test password, or /website."
+    password = question.partition(" ")[2]
+    try:
+        data = Register(name=state["name"], email=state["email"], password=password)
+    except ValidationError:
+        return "Password must contain 8–128 characters. Try /password again."
+    throttle("telegram:registration-finish:" + cid, 5)
+    throttle("register:" + data.email.lower(), 5)
+    if cache.getdel(key) != raw:
+        return "Registration changed or expired. Type /register to begin again."
+    user = User(
+        name=data.name.strip(),
+        email=data.email.lower(),
+        password_hash=hasher.hash(data.password),
+        verified=True,
+        telegram_id=cid,
+        telegram_linked_at=now(),
+    )
+    try:
+        db.add(user)
+        db.flush()
+        transferred = guest.transfer(db, user, "tg:" + cid)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return "Account already exists or chat is linked. Use /website to sign in or /register to try again."
+    return (
+        "Parent account created and Telegram linked! You can sign in to the website with your email and test password. "
+        + (
+            "Type /resume to continue your tuition selection."
+            if transferred
+            else "Tell me your child's name, year and subjects to start booking."
+        )
+    )
 
 
 def deliver(db):
@@ -177,7 +283,26 @@ def process(update, db):
     reply = (
         "Ask about tuition fees, schedules or policies. Type /register to get started."
     )
-    if callback and question.startswith("/link "):
+    registration_reply = None
+    if (
+        not callback
+        and not question.startswith("/start ")
+        and (not user or question.lower().split(" ", 1)[0] == "/password")
+    ):
+        try:
+            if user:
+                cache.delete("telegram:registration:" + cid)
+            registration_reply = demo_registration(db, cid, question, message)
+        except HTTPException as exc:
+            registration_reply = str(exc.detail)
+    if registration_reply is not None:
+        reply = registration_reply
+        if question.lower() == "/register":
+            buttons = guest_buttons(cid)
+            if not origin.startswith("https://"):
+                reply += "\nOptional website registration/sign-in: " + buttons[0]["url"]
+                buttons = []
+    elif callback and question.startswith("/link "):
         code = question.split(" ", 1)[1]
         value = cache.get("telegram:accept:" + code)
         reply = "Link expired or unavailable. Request a new link."
@@ -201,6 +326,7 @@ def process(update, db):
                 transferred = guest.transfer(db, target, "tg:" + cid)
                 try:
                     db.commit()
+                    cache.delete("telegram:registration:" + cid)
                     reply = "Account linked! Type /resume to continue your tuition selection or register your child."
                     if not transferred:
                         reply = "Account linked! Tell me your child's name, year and preferred subjects to start booking."
@@ -227,6 +353,7 @@ def process(update, db):
                 target.telegram_linked_at = now()
                 transferred = guest.transfer(db, target, "tg:" + cid)
                 db.commit()
+                cache.delete("telegram:registration:" + cid)
                 reply = (
                     "Connected. Ask a question about your EduFlow AI sources. "
                     "Only new notifications will be sent here."
@@ -315,8 +442,13 @@ def process(update, db):
         try:
             result = guest.consult(db, "tg:" + cid, question)
             reply = result["answer"]
+            if question.lower() == "/website":
+                result["registration"] = True
+                reply = "Open the secure website registration or sign-in form."
             if result.get("registration"):
-                reply += "\nUse the secure form to create a parent account or sign in with your email and password. Return here to confirm the link and continue booking."
+                if os.getenv("DEMO_MODE") == "true" and question.lower() != "/website":
+                    reply += "\nType /register to create a demo parent account directly here, one question at a time."
+                reply += "\nAlternatively, use the secure form to create or sign in to an account and link this chat."
             if result.get("registration") or question.lower() in ("/start", "/help"):
                 buttons = guest_buttons(cid)
                 if not origin.startswith("https://"):

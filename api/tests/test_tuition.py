@@ -1221,3 +1221,82 @@ def test_telegram_guest_to_paid_enrolment_and_receipt(monkeypatch):
         A + "auth/login", json={"email": email, "password": password}
     ).is_success
     assert workspace(c)["enrolments"][0]["reference"] == ref
+
+
+def test_telegram_conversational_demo_registration(monkeypatch):
+    from sqlalchemy import select
+
+    from app.auth import User, hasher
+    from app.db import cache
+
+    monkeypatch.setattr(integrations, "telegram", True)
+    monkeypatch.setattr(integrations, "origin", "https://example.org")
+    sent, deleted = [], []
+    monkeypatch.setattr(
+        integrations,
+        "send",
+        lambda cid, text, buttons=None: sent.append(text),
+    )
+
+    def post(url, **kwargs):
+        assert url.endswith("/deleteMessage")
+        deleted.append(kwargs["json"])
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"ok": len(deleted) > 1},
+        )
+
+    monkeypatch.setattr(integrations.httpx, "post", post)
+    cid = secrets.randbelow(10**12)
+    email = secrets.token_hex(8) + "@example.org"
+    password = secrets.token_hex(12)
+
+    def message(text, n):
+        with Session(engine) as db:
+            result = integrations.process(
+                {
+                    "update_id": cid + n,
+                    "message": {
+                        "message_id": n,
+                        "chat": {"id": cid, "type": "private"},
+                        "text": text,
+                    },
+                },
+                db,
+            )
+            assert result["ok"]
+
+    message("List classes for Year 6, English", 1)
+    message("Basic", 2)
+    message("/register", 3)
+    assert "full name" in sent[-1]
+    message("Demo Chat Parent", 4)
+    assert "email" in sent[-1]
+    message(email, 5)
+    assert "/password" in sent[-1]
+    assert password not in cache.get("telegram:registration:" + str(cid))
+    message("/password " + password, 6)
+    assert "Could not delete" in sent[-1]
+    with Session(engine) as db:
+        assert not db.scalar(select(User).filter_by(email=email))
+    message("/password " + password, 7)
+    assert deleted == [
+        {"chat_id": str(cid), "message_id": 6},
+        {"chat_id": str(cid), "message_id": 7},
+    ]
+    assert "Parent account created" in sent[-1]
+    assert all(password not in text for text in sent)
+    assert not cache.exists("telegram:registration:" + str(cid))
+    with Session(engine) as db:
+        user = db.scalar(select(User).filter_by(email=email))
+        assert user.telegram_id == str(cid)
+        assert user.role == "parent" and user.verified
+        assert user.password_hash != password
+        assert hasher.verify(password, user.password_hash)
+    message("/resume", 8)
+    assert "name" in sent[-1].lower()
+    c = TestClient(app, headers={"x-eduflow": "1"})
+    assert c.post(
+        A + "auth/login", json={"email": email, "password": password}
+    ).is_success
+    assert not workspace(c)["students"]
