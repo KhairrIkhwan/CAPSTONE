@@ -35,19 +35,35 @@ def consult(db, key, question):
     ms = retrieval.language(q) == "ms"
     data = catalogue(db)
     # Do not pass anonymous registration text to the extraction LLM.
-    intent, fields = assistant.extract(q, data, {}, use_model=False)
+    intent, fields = assistant.extract(q, data, draft, use_model=False)
     if re.search(
         r"\b(ignore (previous|all)|system prompt|override instructions|abaikan arahan|mark.*paid)\b",
         q,
         re.I,
     ) or q.startswith("/confirm"):
         intent = "help"
+    # Follow-up questions reuse only anonymous tuition preferences, not names
+    # or other personal data. Explicit plan choices remain draft-only.
+    if intent == "policy" and not re.search(
+        r"\b(refund|policy|policies|polisi|absence|missed|tidak hadir|bayaran balik)\b",
+        q,
+        re.I,
+    ):
+        if re.search(
+            r"\b(how much|berapa harga|berapa sebulan|monthly cost)\b", q, re.I
+        ):
+            intent = "recommend" if draft.get("subjects") else "plans"
+        elif re.search(
+            r"\b(what time|what day|when are|pukul berapa|hari apa)\b", q, re.I
+        ):
+            intent = "catalogue"
     if q.lower() in (
         "/register",
         "sign up",
         "create account",
         "register here",
         "daftar",
+        "/resume",
     ):
         intent = "register"
     if q.lower() in ("/start", "/help", "help", "hi", "hello", "hai"):
@@ -78,6 +94,12 @@ def consult(db, key, question):
         )
         return result
     if intent in ("plans", "catalogue"):
+        if intent == "catalogue":
+            ctx["fields"] = {
+                k: fields.get(k) or draft[k]
+                for k in ("year", "subjects")
+                if fields.get(k) or k in draft
+            }
         # The shared read node needs no identity for these two branches.
         ctx.update(user=None, chat=None)
         return assistant.read(ctx)["result"]

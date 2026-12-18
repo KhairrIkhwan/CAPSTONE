@@ -188,3 +188,25 @@ test("anonymous web consultation before parent registration", async ({page}) => 
   await expect(page.getByText("Parent portal")).toBeVisible();
   await expect(page.getByRole("heading", {name: "AI assistant"})).toBeVisible();
 });
+
+test("shareable public chat remains accessible even with an existing portal session", async ({page}) => {
+  await page.goto("/chat");
+  await expect(page.getByText("Guest tuition assistant")).toBeVisible();
+  await expect(page.getByText("Parent portal")).toHaveCount(0);
+  const input = page.getByRole("textbox", { name: "Guest message", exact: true });
+  await input.fill("List classes for Year 4, Mathematics");
+  await page.getByRole("button", {name: "Send guest message"}).click();
+  await expect(page.locator(".exchange").last()).toContainText("Y4");
+  await input.fill("How much per month?");
+  await page.getByRole("button", {name: "Send guest message"}).click();
+  await expect(page.locator(".exchange").last()).toContainText("RM 120");
+});
+
+test("Telegram registration does not silently link an existing demo account", async ({page}) => {
+  await page.goto("/chat");
+  await page.goto("/#telegram=" + "a".repeat(32));
+  await expect(page.getByRole("heading", {name: "Continue in Telegram"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Continue with this account"})).toHaveCount(0);
+  await page.getByRole("button", {name: "Use another account"}).click();
+  await expect(page.getByRole("heading", {name: "Create parent account"})).toBeVisible();
+});

@@ -1122,3 +1122,102 @@ def test_telegram_guest_link_requires_authenticated_parent_and_chat_confirmation
         )
         assert db.scalar(select(User).filter_by(id=uid)).telegram_id == str(cid)
     assert not cache.exists("telegram:accept:" + command.split()[1])
+
+
+def test_guest_follow_up_and_plan_handoff():
+    c = TestClient(app, headers={"x-eduflow": "1"})
+    chat = A + "guest/chat"
+    for question in (
+        "List classes for Year 4, Mathematics",
+        "What time?",
+        "How much per month?",
+    ):
+        answer = c.post(chat, json={"question": question})
+        assert answer.is_success, answer.text
+        if question == "What time?":
+            assert "Y4" in answer.json()["answer"]
+            assert "Y5" not in answer.json()["answer"]
+        if question == "How much per month?":
+            assert "RM 120" in answer.json()["answer"]
+    assert c.post(chat, json={"question": "Basic"}).json()["registration"]
+    assert c.post(
+        A + "auth/register",
+        json={
+            "name": "Guest Parent",
+            "email": secrets.token_hex(8) + "@example.org",
+            "password": secrets.token_hex(12),
+        },
+    ).is_success
+    assert c.post(A + "guest/claim", json={}).json()["transferred"]
+    assert "name" in say(c, "/resume").json()["answer"].lower()
+    proposal = say(c, "GuestChild").json()
+    assert proposal.get("confirm"), proposal
+    assert "RM 120" in proposal["answer"]
+    assert not workspace(c)["enrolments"]
+
+
+def test_telegram_guest_to_paid_enrolment_and_receipt(monkeypatch):
+    monkeypatch.setattr(integrations, "telegram", True)
+    monkeypatch.setattr(integrations, "origin", "https://example.org")
+    sent, documents = [], []
+    monkeypatch.setattr(
+        integrations,
+        "send",
+        lambda cid, text, buttons=None: sent.append((text, buttons)),
+    )
+
+    def post(url, **kwargs):
+        assert url.endswith("/sendDocument")
+        documents.append(kwargs["files"]["document"])
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(integrations.httpx, "post", post)
+    cid = secrets.randbelow(10**12)
+    c = TestClient(app, headers={"x-eduflow": "1"})
+
+    def message(text, n, callback=False):
+        payload = {"chat": {"id": cid, "type": "private"}}
+        update = {"update_id": cid + n}
+        if callback:
+            update["callback_query"] = {
+                "from": {"id": cid},
+                "message": payload,
+                "data": text,
+            }
+        else:
+            update["message"] = dict(payload, text=text)
+        with Session(engine) as db:
+            assert integrations.process(update, db)["ok"]
+
+    message("List classes for Year 6, Mandarin", 0)
+    assert "Y6" in sent[-1][0]
+    message("Basic", 1)
+    assert sent[-1][1]
+    code = sent[-1][1][0]["url"].split("=")[1]
+    email, password = secrets.token_hex(8) + "@example.org", secrets.token_hex(12)
+    assert c.post(
+        A + "auth/register",
+        json={"name": "Chat Parent", "email": email, "password": password},
+    ).is_success
+    assert not workspace(c)["students"]
+    assert c.post(A + "telegram/guest-link", json={"code": code}).is_success
+    message(sent[-1][1][0]["callback_data"], 2, True)
+    message("/resume", 3)
+    assert "name" in sent[-1][0].lower()
+    message("GuestChild", 4)
+    assert sent[-1][1], sent[-1][0]
+    message(sent[-1][1][0]["callback_data"], 5, True)
+    ref = workspace(c)["enrolments"][0]["reference"]
+    assert workspace(c)["enrolments"][0]["status"] == "PENDING_PAYMENT"
+    assert sent[-1][1][0]["callback_data"] == "/paydemo " + ref
+    message("/paydemo " + ref, 6, True)
+    assert workspace(c)["enrolments"][0]["status"] == "CONFIRMED"
+    message("/receipt " + ref, 7)
+    filename, content, media = documents[0]
+    assert filename == ref + "-receipt.pdf" and media == "application/pdf"
+    assert len(PdfReader(BytesIO(content)).pages) >= 1
+    assert c.post(A + "auth/logout", json={}).is_success
+    assert c.post(
+        A + "auth/login", json={"email": email, "password": password}
+    ).is_success
+    assert workspace(c)["enrolments"][0]["reference"] == ref
