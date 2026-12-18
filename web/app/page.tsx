@@ -39,6 +39,7 @@ import {
   Entry,
 } from "@/components/forms";
 import Assistant from "@/components/assistant";
+import Guest from "@/components/guest";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import {
@@ -65,6 +66,8 @@ export default function Page() {
     [busy, setBusy] = useState(false),
     [collapse, setCollapse] = useState(false),
     [mobile, setMobile] = useState(false);
+  const [initialForm, setInitialForm] = useState<"register" | "login">();
+  const [portalForm, setPortalForm] = useState(false);
   const [reference, setReference] = useState(""),
     [slot, setSlot] = useState<Slot>(),
     [child, setChild] = useState<Child>(),
@@ -85,15 +88,43 @@ export default function Page() {
     try {
       const cfg = await api<Config>("config");
       setConfig(cfg);
+      const authMode = new URLSearchParams(location.search).get("auth");
+      if (authMode === "register" || authMode === "login") {
+        setPortalForm(true);
+        setInitialForm(authMode);
+      }
+      if (location.hash.startsWith("#telegram=")) {
+        localStorage.setItem("telegram-guest-link", location.hash.slice(10));
+        history.replaceState(null, "", "/");
+        setInitialForm("register");
+      } else if (location.hash === "#register" || location.hash === "#login") {
+        setInitialForm(location.hash === "#register" ? "register" : "login");
+      }
       if (location.hash.startsWith("#verify=")) {
         const code = location.hash.slice(8);
         history.replaceState(null, "", "/");
         await api("auth/verify", { code });
       }
-      let account = await api<User>("auth/me").catch(() => null);
-      if (!account && cfg.demo && !localStorage.getItem("signed-out"))
-        account = await api<User>("auth/demo", {});
-      if (account) await refresh();
+      const account = await api<User>("auth/me").catch(() => null);
+      if (account) {
+        const draft = await api<{transferred: boolean}>("guest/claim", {}).catch(() => ({transferred: false}));
+        const link = localStorage.getItem("telegram-guest-link");
+        if (link) {
+          try {
+            await api("telegram/guest-link", {code: link});
+            setNotice("Confirm the account link in your Telegram chat.");
+          } catch(e) {
+            setNotice((e as Error).message);
+          } finally {
+            localStorage.removeItem("telegram-guest-link");
+          }
+        }
+        await refresh();
+        if (draft.transferred || link || sessionStorage.getItem("continue-chat")) {
+          setView("AI assistant");
+          sessionStorage.removeItem("continue-chat");
+        }
+      }
       else setUser(null);
       const params = new URLSearchParams(location.search);
       const pay = params.get("pay") || params.get("success");
@@ -178,6 +209,7 @@ export default function Page() {
       await api("auth/logout", {});
     } finally {
       localStorage.setItem("signed-out", "1");
+      localStorage.removeItem("telegram-guest-link");
       location.replace("/");
     }
   }
@@ -197,12 +229,16 @@ export default function Page() {
         </div>
       </main>
     );
+  if ((!user || !data) && portalForm)
+    return <Login config={config} initialRegister={initialForm === "register"} complete={() => location.replace("/")} />;
   if (!user || !data)
     return (
-      <Login
+      <Guest
         config={config}
+        initialForm={initialForm}
         complete={() => {
           localStorage.removeItem("signed-out");
+
           location.reload();
         }}
       />

@@ -37,7 +37,16 @@ guides = [
 
 
 def seed(db):
-    if db.scalar(select(User).filter_by(email=identities["admin"])):
+    admin_user = db.scalar(select(User).filter_by(email=identities["admin"]))
+    if admin_user:
+        for title, body in guides:
+            for source in db.scalars(
+                select(Source).filter_by(
+                    owner=admin_user.id, title=title, body=body, scope="family"
+                )
+            ):
+                source.scope = "public"
+        db.commit()
         return
     if db.scalar(select(User.id).limit(1)):
         raise RuntimeError("Use a dedicated demo database.")
@@ -58,6 +67,7 @@ def seed(db):
                 collection=folder.id,
                 title=title,
                 kind="note",
+                scope="public",
                 body=body,
             ),
         )

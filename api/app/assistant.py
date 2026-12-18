@@ -71,7 +71,7 @@ def includes(q, word):
     return bool(re.search(r"(?<!\w)" + re.escape(word.lower()) + r"(?!\w)", q))
 
 
-def extract(q, data, draft):
+def extract(q, data, draft, use_model=True):
     lower = q.lower().strip()
     aliases = {
         "mathematics": ["maths", "math"],
@@ -230,7 +230,7 @@ def extract(q, data, draft):
         route = "catalogue"
     else:
         route = "policy"
-    if route == "register" and os.getenv("OPENAI_API_KEY"):
+    if use_model and route == "register" and os.getenv("OPENAI_API_KEY"):
         try:
             parser = ChatOpenAI(
                 model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),

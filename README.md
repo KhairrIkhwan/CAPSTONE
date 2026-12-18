@@ -73,3 +73,14 @@ npm run e2e
 ```
 
 The application is a standalone capstone implementation. Company integration, real operating policies, provider validation, institutional privacy review and production deployment require separate approval and configuration.
+
+
+## Guest consultation and conversational onboarding
+
+The signed-out homepage opens the public assistant. Ask about current plans, classes and public policies, then choose Register here (protected form), website registration, or sign in. Existing demo users must explicitly choose Open demo workspace. After sign-in, the assistant can resume guest year, subject and plan preferences using /resume; guest names, credentials and bookings are never persisted in guest drafts. Guest preferences expire after 30 minutes and never overwrite an existing signed-in draft.
+
+In Telegram, open the configured bot without prior linking. Ask about tuition, then type /register. The bot sends a 15-minute secure registration/sign-in link. Complete the form (email is the account's login identifier), verify the email outside demo mode, then confirm the link in the original private Telegram chat within five minutes. Use /resume or register a child, review the generated quote, confirm within five minutes, and select checkout. Demo mode offers an explicit simulated-payment button; Stripe test mode uses hosted checkout. After confirmed payment, type /receipt EF-XXXXXXXX with your own booking reference to receive the PDF. No payment-card details or passwords should be entered in Telegram chat.
+
+Use an HTTPS PUBLIC_URL accessible by the customer's device for Telegram registration and Stripe. For local-only development, paste the bot's local link into a browser on the computer hosting EduFlow. Email verification requires SMTP, and must complete in the same browser (or sign in again in the original browser). Existing webhook or polling configuration remains required.
+
+Public RAG is opt-in: administrators must check "Also publish to anonymous guest chat" on approved knowledge articles. Existing family/staff articles remain private; only exact synthetic seed guides become public in demo mode. No database migration is required. The shared catalogue exposes active tuition offerings; guest endpoints cannot read or create student, booking, account or payment records. Production payment remains outside the capstone's sandbox scope.

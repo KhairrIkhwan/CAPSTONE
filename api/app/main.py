@@ -14,7 +14,17 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import assistant, auth, demo, integrations, library, payments, retrieval, tuition
+from . import (
+    assistant,
+    auth,
+    demo,
+    guest,
+    integrations,
+    library,
+    payments,
+    retrieval,
+    tuition,
+)
 from .db import DB, cache, engine
 
 logger = logging.getLogger("uvicorn.error")
@@ -71,7 +81,7 @@ app.add_middleware(
     https_only=auth.secure,
     max_age=600,
 )
-for module in [auth, tuition, payments, library, integrations, assistant]:
+for module in [auth, tuition, payments, library, integrations, assistant, guest]:
     app.include_router(module.router, prefix="/api/v1")
 
 
@@ -148,6 +158,7 @@ def config():
         "engine": retrieval.provider,
         "stripe": tuition.stripe_enabled(),
         "telegram": integrations.telegram,
+        "telegramUsername": integrations.bot if integrations.telegram else None,
     }
 
 

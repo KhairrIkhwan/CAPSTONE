@@ -11,6 +11,7 @@ export type Config = {
   engine: string;
   stripe: boolean;
   telegram: boolean;
+  telegramUsername?: string;
 };
 export const money = (val: number) => "RM " + val.toLocaleString("en-US");
 export const date = (d: string) =>

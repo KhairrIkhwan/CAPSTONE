@@ -19,6 +19,7 @@ test.beforeEach(async ({ page }) => {
       });
     });
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Open demo workspace" }).click();
   await expect(page.getByText(/Welcome back, Nadia/)).toBeVisible();
 });
 test("Malay chat to payment, receipt, notification and admin dashboard", async ({
@@ -102,8 +103,10 @@ test("password login rejects incorrect credentials and survives reload", async (
   const email = "acceptance" + Date.now() + "@example.org";
   const password = "ExamplePass_" + Date.now();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await page.getByText("Register as a parent").click();
+  await expect(page.getByText("Guest tuition assistant")).toBeVisible();
+  await expect(page.locator("nav")).toHaveCount(0);
+  await page.getByRole("button", { name: "Register as a parent", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Create parent account" })).toBeVisible();
   await page.getByLabel("Full name").fill("Acceptance Parent");
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password").fill(password);
@@ -111,18 +114,24 @@ test("password login rejects incorrect credentials and survives reload", async (
   await expect(page.getByText(/Welcome back, Acceptance/)).toBeVisible();
 
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByText("Guest tuition assistant")).toBeVisible();
+  await expect(page.locator("nav")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password").fill("IncorrectPassword");
+  await expect(page.getByText("Guest tuition assistant")).toBeVisible();
+  await expect(page.locator("nav")).toHaveCount(0);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.locator("form").getByRole("alert")).toHaveText(
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  const loginForm = page.locator("form").filter({ has: page.getByLabel("Password") });
+  await loginForm.getByLabel("Email", { exact: true }).fill(email);
+  await loginForm.getByLabel("Password").fill("IncorrectPassword");
+  await loginForm.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(loginForm.getByRole("alert")).toHaveText(
     "Incorrect email or password",
   );
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.locator("nav")).toHaveCount(0);
+  await loginForm.getByLabel("Password").fill(password);
+  await loginForm.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByText(/Welcome back, Acceptance/)).toBeVisible();
   await page.reload();
   await expect(page.getByText(/Welcome back, Acceptance/)).toBeVisible();
@@ -162,4 +171,20 @@ test("demo role navigation separates parent, admin and super admin", async ({
   await expect(students).toHaveCount(0);
   await expect(activity).toHaveCount(0);
   await expect(accounts).toHaveCount(0);
+});
+
+
+test("anonymous web consultation before parent registration", async ({page}) => {
+  await page.getByRole("button", {name: "Sign out"}).click();
+  await expect(page.getByText("Guest tuition assistant")).toBeVisible();
+  await page.getByRole("button", {name: "Show monthly plans and fees"}).click();
+  await expect(page.getByText(/Basic.*RM 120/)).toBeVisible();
+  await page.getByRole("button", {name: "Ready to register?"}).click();
+  await page.getByRole("button", {name: "Register here"}).click();
+  await page.getByLabel("Full name").fill("Guest Browser");
+  await page.getByLabel("Email", {exact: true}).fill("guest" + Date.now() + "@example.org");
+  await page.getByLabel("Password").fill("GuestPass_" + Date.now());
+  await page.getByRole("button", {name: "Create account"}).click();
+  await expect(page.getByText("Parent portal")).toBeVisible();
+  await expect(page.getByRole("heading", {name: "AI assistant"})).toBeVisible();
 });
