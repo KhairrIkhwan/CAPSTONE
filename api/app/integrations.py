@@ -284,8 +284,10 @@ def process(update, db):
         "Ask about tuition fees, schedules or policies. Type /register to get started."
     )
     registration_reply = None
-    if not callback and not question.startswith("/start ") and (
-        not user or question.lower().split(" ", 1)[0] == "/password"
+    if (
+        not callback
+        and not question.startswith("/start ")
+        and (not user or question.lower().split(" ", 1)[0] == "/password")
     ):
         try:
             if user:
@@ -298,9 +300,7 @@ def process(update, db):
         if question.lower() == "/register":
             buttons = guest_buttons(cid)
             if not origin.startswith("https://"):
-                reply += (
-                    "\nOptional website registration/sign-in: " + buttons[0]["url"]
-                )
+                reply += "\nOptional website registration/sign-in: " + buttons[0]["url"]
                 buttons = []
     elif callback and question.startswith("/link "):
         code = question.split(" ", 1)[1]
