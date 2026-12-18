@@ -193,7 +193,7 @@ test("shareable public chat remains accessible even with an existing portal sess
   await page.goto("/chat");
   await expect(page.getByText("Guest tuition assistant")).toBeVisible();
   await expect(page.getByText("Parent portal")).toHaveCount(0);
-  const input = page.getByLabel("Guest message");
+  const input = page.getByRole("textbox", { name: "Guest message", exact: true });
   await input.fill("List classes for Year 4, Mathematics");
   await page.getByRole("button", {name: "Send guest message"}).click();
   await expect(page.locator(".exchange").last()).toContainText("Y4");
