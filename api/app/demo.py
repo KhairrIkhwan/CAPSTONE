@@ -37,6 +37,7 @@ guides = [
 
 
 def seed(db):
+    """Populate a fresh isolated database with fictional users and tuition records."""
     admin_user = db.scalar(select(User).filter_by(email=identities["admin"]))
     if admin_user:
         for title, body in guides:

@@ -1,3 +1,5 @@
+"""Define records for identity, knowledge, chat, tuition, enrolment, and payment."""
+
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
@@ -13,14 +15,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .db import Record
 
 
+# Add owner-level cascade and indexing to records scoped to an account.
 class Owned(Record):
+    """Abstract base for records whose lifecycle belongs to a user account."""
     __abstract__ = True
     owner: Mapped[str] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
 
 
+# Knowledge sources are split into passage vectors for retrieval.
 class Collection(Owned):
+    """Named, owner-scoped folder for knowledge documents."""
     __tablename__ = "collections"
     __table_args__ = (UniqueConstraint("owner", "name"),)
     name: Mapped[str]
@@ -28,6 +34,7 @@ class Collection(Owned):
 
 
 class Source(Owned):
+    """Versioned document or note used as an indexed knowledge source."""
     version: Mapped[int] = mapped_column(default=1)
     active: Mapped[bool] = mapped_column(default=True)
     scope: Mapped[str] = mapped_column(default="family")
@@ -41,6 +48,7 @@ class Source(Owned):
 
 
 class Passage(Record):
+    """Searchable source fragment paired with its embedding model and vector."""
     __tablename__ = "passages"
     source: Mapped[str] = mapped_column(
         ForeignKey("sources.id", ondelete="CASCADE"), index=True
@@ -50,7 +58,9 @@ class Passage(Record):
     model: Mapped[str]
 
 
+# Conversation state and turns persist assistant progress across web and Telegram.
 class Conversation(Owned):
+    """Persisted assistant session, workflow state, and optional source context."""
     state: Mapped[dict] = mapped_column(JSON, default=dict)
     archived: Mapped[bool] = mapped_column(default=False)
     __tablename__ = "conversations"
@@ -64,6 +74,7 @@ class Conversation(Owned):
 
 
 class Turn(Record):
+    """One user/assistant exchange with channel, usage, and citation metadata."""
     channel: Mapped[str] = mapped_column(default="web")
     latency_ms: Mapped[int] = mapped_column(default=0)
     reference: Mapped[str | None]
@@ -79,7 +90,9 @@ class Turn(Record):
     saved: Mapped[bool] = mapped_column(default=False)
 
 
+# Family records link each learner to the parent account that manages enrolments.
 class Student(Owned):
+    """Parent-owned student profile with a supported school-year level."""
     __tablename__ = "students"
     name: Mapped[str]
     year: Mapped[int]
@@ -87,7 +100,9 @@ class Student(Owned):
     __table_args__ = (CheckConstraint("year between 1 and 6"),)
 
 
+# Catalogue rows define lesson choices, capacity, and package eligibility.
 class Subject(Record):
+    """Active catalogue subject with English and Malay display names."""
     __tablename__ = "subjects"
     name: Mapped[str] = mapped_column(unique=True)
     malay: Mapped[str] = mapped_column(unique=True)
@@ -95,6 +110,7 @@ class Subject(Record):
 
 
 class Class(Record):
+    """Weekly subject session with year, tutor, schedule, and seat capacity."""
     __tablename__ = "classes"
     subject: Mapped[str] = mapped_column(ForeignKey("subjects.id"), index=True)
     year: Mapped[int]
@@ -112,6 +128,7 @@ class Class(Record):
 
 
 class Plan(Record):
+    """Monthly tuition plan with a price and maximum class count."""
     __tablename__ = "plans"
     name: Mapped[str] = mapped_column(unique=True)
     price: Mapped[int]
@@ -121,6 +138,7 @@ class Plan(Record):
 
 
 class PlanSubject(Record):
+    """Join row identifying a subject available in a tuition plan."""
     __tablename__ = "plan_subjects"
     plan: Mapped[str] = mapped_column(
         ForeignKey("plans.id", ondelete="CASCADE"), index=True
@@ -129,7 +147,10 @@ class PlanSubject(Record):
     __table_args__ = (UniqueConstraint("plan", "subject"),)
 
 
+# Enrolments store a quote snapshot and explicit lifecycle status for each booking.
+# Enrolment rows snapshot a booking; item rows reserve its class slots.
 class Enrolment(Owned):
+    """Owner-scoped booking with immutable price details and lifecycle timestamps."""
     __tablename__ = "enrolments"
     reference: Mapped[str] = mapped_column(unique=True)
     student: Mapped[str] = mapped_column(ForeignKey("students.id"), index=True)
@@ -149,13 +170,16 @@ class Enrolment(Owned):
 
 
 class EnrolmentItem(Record):
+    """Join row reserving one class slot for an enrolment."""
     __tablename__ = "enrolment_items"
     enrolment: Mapped[str] = mapped_column(ForeignKey("enrolments.id"), index=True)
     slot: Mapped[str] = mapped_column(ForeignKey("classes.id"), index=True)
     __table_args__ = (UniqueConstraint("enrolment", "slot"),)
 
 
+# Payment events make provider callbacks idempotent and support notification history.
 class Payment(Owned):
+    """Owner-scoped payment and provider checkout state for one enrolment."""
     __tablename__ = "payments"
     enrolment: Mapped[str] = mapped_column(ForeignKey("enrolments.id"), unique=True)
     checkout: Mapped[str | None] = mapped_column(unique=True)
@@ -167,6 +191,7 @@ class Payment(Owned):
 
 
 class PaymentEvent(Record):
+    """Unique provider event used to safely ignore duplicate payment callbacks."""
     __tablename__ = "payment_events"
     event: Mapped[str] = mapped_column(unique=True)
     payment: Mapped[str] = mapped_column(ForeignKey("payments.id"))
@@ -174,6 +199,7 @@ class PaymentEvent(Record):
 
 
 class Notification(Owned):
+    """Owner-scoped in-app message and external delivery state."""
     __tablename__ = "notifications"
     message: Mapped[str]
     reference: Mapped[str | None]
@@ -182,6 +208,7 @@ class Notification(Owned):
 
 
 class Audit(Record):
+    """Immutable record of an account action and its optional reference."""
     __tablename__ = "audit_logs"
     actor: Mapped[str] = mapped_column(ForeignKey("users.id"))
     description: Mapped[str]
@@ -189,6 +216,7 @@ class Audit(Record):
 
 
 class Ticket(Owned):
+    """Parent support request and optional staff response."""
     __tablename__ = "tickets"
     question: Mapped[str]
     reply: Mapped[str | None]

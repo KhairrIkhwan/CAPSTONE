@@ -86,6 +86,7 @@ stop = set(
 
 
 def words(text):
+    """Normalize English and Malay text into searchable terms."""
     stop.update(
         {
             "dan",
@@ -109,6 +110,7 @@ def words(text):
 
 
 def local_embedding(text):
+    """Create a deterministic local vector when no hosted embedding key is set."""
     vec = [0.0] * 512
     for w in words(text):
         i = int.from_bytes(hashlib.sha256(w.encode()).digest()[:2], "big") % 512
@@ -118,6 +120,7 @@ def local_embedding(text):
 
 
 def embed(texts):
+    """Create embeddings with the configured provider or local fallback."""
     if embedding_model == "local-v1":
         return [local_embedding(t) for t in texts]
     try:
@@ -131,6 +134,7 @@ def embed(texts):
 
 
 def index(db, src):
+    """Split a source into passages and persist each with its embedding."""
     chunks = []
     for paragraph in re.split(r"\n\s*\n", src.body):
         while len(paragraph) > 1200:
@@ -187,6 +191,7 @@ GENERIC = set(
 
 
 def language(text):
+    """Estimate whether a question is written in Malay or English."""
     tokens = re.findall(r"[^\W_]+", text.casefold())
     ms = sum(token in MALAY for token in tokens)
     en = sum(token in ENGLISH for token in tokens)
@@ -198,10 +203,12 @@ def language(text):
 
 
 def topics(text):
+    """Expand policy terms into aliases used by the tuition guide collection."""
     return {title for pattern, title in TOPICS if re.search(pattern, text.lower())}
 
 
 def rank_passages(rows, question, query, overview=False):
+    """Score passages by semantic, lexical, language, and topic relevance."""
     preferred = language(question) or language(query) or "en"
     wanted = topics(query)
     terms = set(words(query))
@@ -250,6 +257,7 @@ def rank_passages(rows, question, query, overview=False):
 
 
 class State(TypedDict, total=False):
+    """Question, account, and retrieved passages passed through the search graph."""
     public: bool
     db: Session
     chat: Conversation
@@ -262,6 +270,7 @@ class State(TypedDict, total=False):
 
 
 def retrieve(state: State):
+    """Find authorized source passages relevant to the active assistant question."""
     db, chat, q = state["db"], state["chat"], state["question"]
     history = (
         []
@@ -324,6 +333,7 @@ def retrieve(state: State):
 
 
 def answer(state: State):
+    """Compose an attributed answer from retrieved passages or safe fallback text."""
     citations = state["citations"]
     if not citations:
         return {
@@ -336,6 +346,7 @@ def answer(state: State):
         }
 
     def excerpts_reply():
+        """Build a concise answer directly from the best-ranked cited passages."""
         excerpts = []
         for n, c in enumerate(citations[:3], 1):
             sentences = re.split(r"(?<=[.!?])\s+|\n", c["text"])

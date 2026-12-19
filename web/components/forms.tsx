@@ -1,3 +1,5 @@
+/** Reusable family, enrolment, catalogue, and knowledge-source forms. */
+
 import { useState, FormEvent } from "react";
 import {
   Check,
@@ -23,6 +25,7 @@ import {
 } from "@/lib/data";
 import { Button } from "./ui/button";
 export const years = [1, 2, 3, 4, 5, 6];
+/** Render the supported school years in the same order used by the API. */
 export function Year({ year = 5 }: { year?: number }) {
   return (
     <label>
@@ -48,6 +51,7 @@ export function ChildForm({
   item?: Child;
   run: Run;
 }) {
+  // Submit only the profile fields accepted by the student endpoint.
   const [remove, setRemove] = useState(false);
   return (
     <form
@@ -113,6 +117,7 @@ export function ChildForm({
   );
 }
 export function SummaryCard({ s }: { s: Summary }) {
+  // Render the server-calculated snapshot shown before the parent confirms a booking.
   return (
     <div className="stack summary">
       <div className="row">
@@ -147,6 +152,7 @@ export function Wizard({
   slot?: Slot;
   booked: (ref: string) => Promise<void>;
 }) {
+  // First request a fresh quote, then submit that quote to reserve the selected seats.
   const [student, setStudent] = useState(
     childId ||
       data.students.find((s) => !slot || s.year === slot.year)?.id ||
@@ -164,6 +170,7 @@ export function Wizard({
   );
   const live = data.classes.filter((c) => c.year === child?.year);
   async function submit(e: FormEvent) {
+    // The quote binds the displayed price and class details to the current server checks.
     e.preventDefault();
     setBusy(true);
     setError("");
@@ -314,12 +321,14 @@ export function Details({
   run: Run;
   admin: boolean;
 }) {
+  // Keep payment actions and receipt access tied to the selected enrolment's state.
   const p = data.payments.find((p) => p.enrolment === e.id)!;
   const [action, setAction] = useState("");
   const path = "enrolments/" + e.reference + "/";
   const [receiptBusy, setReceiptBusy] = useState(false);
   const [receiptError, setReceiptError] = useState("");
   async function receipt() {
+    // Refresh an expired session once, then download only an actual PDF response.
     if (receiptBusy) return;
     setReceiptBusy(true);
     setReceiptError("");
@@ -444,6 +453,7 @@ export function Details({
   );
 }
 export type Entry = Slot | Subject | Plan;
+/** Staff editor for a subject, weekly class, or monthly plan. */
 export function CatalogueForm({
   data,
   kind,
@@ -591,6 +601,7 @@ export function CatalogueForm({
   );
 }
 export function ArticleForm({ run }: { run: Run }) {
+  // Upload the knowledge source as multipart form data so the browser sets its boundary.
   return (
     <form
       className="stack"

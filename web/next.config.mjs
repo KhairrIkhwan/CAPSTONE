@@ -1,3 +1,4 @@
+// Build a standalone server and forward browser API routes to the internal FastAPI service.
 export default {
   devIndicators: false,
   output: "standalone",

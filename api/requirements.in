@@ -1,15 +1,18 @@
+# HTTP service and database drivers.
 fastapi>=0.121,<1
 uvicorn[standard]>=0.38,<1
 sqlalchemy>=2.0,<2.1
 psycopg[binary]>=3.2,<4
 pgvector>=0.4,<1
 redis>=6,<9
+# Authentication, email validation, and external identity providers.
 PyJWT>=2.10,<3
 pwdlib[argon2]>=0.3,<1
 email-validator>=2.2
 authlib>=1.6,<2
 itsdangerous>=2.2
 httpx>=0.28,<1
+# Payment, assistant, upload, and document-generation integrations.
 stripe>=13,<19
 langgraph>=1,<2
 langchain>=1,<2

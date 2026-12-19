@@ -1,3 +1,5 @@
+"""Create the FastAPI app, attach shared middleware, and start background maintenance."""
+
 import asyncio
 import json
 import logging
@@ -33,6 +35,7 @@ demo_enabled = os.getenv("DEMO_MODE") == "true"
 
 @asynccontextmanager
 async def lifespan(app):
+    """Seed an isolated demo database and run cleanup until application shutdown."""
     with Session(engine) as db:
         if demo_enabled:
             demo.seed(db)
@@ -51,12 +54,14 @@ async def lifespan(app):
 
 
 def sweep():
+    """Expire unpaid reservations and deliver queued Telegram notifications."""
     with Session(engine, expire_on_commit=False) as db:
         payments.expire(db)
         integrations.deliver(db)
 
 
 async def maintenance():
+    """Run the synchronous maintenance sweep off the event loop at intervals."""
     while True:
         try:
             await asyncio.to_thread(sweep)
@@ -88,6 +93,7 @@ for module in [auth, tuition, payments, library, integrations, assistant, guest]
 @app.exception_handler(RedisError)
 @app.exception_handler(OperationalError)
 async def unavailable(request, exc):
+    """Return a retryable service error when Redis or PostgreSQL is unavailable."""
     # Fail closed. In particular, never infer payment state or identity during outages.
     return JSONResponse(
         {"detail": "Storage temporarily unavailable. Please retry."},
@@ -98,6 +104,7 @@ async def unavailable(request, exc):
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(request, exc):
+    """Return field-level validation details without echoing submitted values."""
     # Pydantic validation errors may contain raw submitted values, including
     # credentials or student information. Return only actionable field errors.
     errors = [
@@ -112,6 +119,7 @@ async def invalid_request(request, exc):
 
 
 def security_headers(response):
+    """Prevent browsers and intermediaries from caching sensitive portal data."""
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -120,6 +128,7 @@ def security_headers(response):
 
 @app.middleware("http")
 async def protect(request: Request, call_next):
+    """Require the app request header for writes and log safe request metadata."""
     if request.method not in (
         "GET",
         "HEAD",
@@ -146,12 +155,14 @@ async def protect(request: Request, call_next):
 
 @app.get("/api/health")
 def health(db: DB):
+    """Check database and Redis connectivity for container health probes."""
     db.execute(text("SELECT 1"))
     return {"ok": cache.ping()}
 
 
 @app.get("/api/v1/config")
 def config():
+    """Expose enabled feature flags so the browser can show available options."""
     return {
         "demo": demo_enabled,
         "oidc": auth.oidc_enabled,
@@ -164,6 +175,7 @@ def config():
 
 @app.post("/api/v1/auth/demo")
 def guest(db: DB, response: Response, role: str = "parent"):
+    """Issue a demo session only when demo mode is enabled for this deployment."""
     if not demo_enabled:
         raise HTTPException(404)
     auth.throttle("new-demo", 30)

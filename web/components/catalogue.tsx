@@ -1,9 +1,12 @@
+/** Family and staff views for browsing tuition classes, plans, and students. */
+
 import { useState } from "react";
 import { Data, Slot, days, money, Child } from "@/lib/data";
 import { Button } from "./ui/button";
 import { Avatar, SubjectIcon } from "./dashboard";
 import { Entry, years } from "./forms";
 import { Plus } from "lucide-react";
+/** Browse available classes, plans, or subjects, with staff edit actions when permitted. */
 export function Catalogue({
   data,
   admin,
@@ -169,6 +172,7 @@ export function Catalogue({
     </>
   );
 }
+/** Search student records and open the profile editor or class booking flow. */
 export function Students({
   data,
   admin,

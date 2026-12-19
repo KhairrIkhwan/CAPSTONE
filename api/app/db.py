@@ -1,3 +1,5 @@
+"""Configure the shared PostgreSQL engine, Redis cache, and request sessions."""
+
 import os
 from datetime import UTC, datetime
 from typing import Annotated
@@ -18,14 +20,17 @@ cache = Redis.from_url(
 
 
 def now():
+    """Return timezone-aware UTC time for persisted timestamps and expiry checks."""
     return datetime.now(UTC)
 
 
 class Base(DeclarativeBase):
+    """Base SQLAlchemy metadata collection used by application models."""
     pass
 
 
 class Record(Base):
+    """Common primary key and UTC creation timestamp inherited by database rows."""
     __abstract__ = True
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: str(uuid4())
@@ -34,6 +39,7 @@ class Record(Base):
 
 
 def session():
+    """Yield one SQLAlchemy session and close it after the request completes."""
     with Session(engine, expire_on_commit=False) as db:
         yield db
 

@@ -18,6 +18,7 @@ DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun
 
 
 def render_receipt(enrolment, payment):
+    """Build a PDF from the enrolment snapshot and its settled payment record."""
     output = BytesIO()
     doc = SimpleDocTemplate(
         output,
@@ -42,6 +43,7 @@ def render_receipt(enrolment, payment):
     )
 
     def paragraph(value, size=10, bold=False, color=INK):
+        """Escape plain text and apply the receipt's shared paragraph style."""
         style = ParagraphStyle(
             "Receipt",
             fontName="Helvetica-Bold" if bold else "Helvetica",
@@ -53,9 +55,11 @@ def render_receipt(enrolment, payment):
         return Paragraph(escape(str(value)), style)
 
     def pair(label, value):
+        """Format one receipt detail as a muted label and emphasized value."""
         return [paragraph(label, 9, color=MUTED), paragraph(value, 10, True)]
 
     def table(rows, widths, commands):
+        """Create a consistently padded table with caller-supplied styling rules."""
         result = Table(rows, colWidths=widths, hAlign="LEFT")
         result.setStyle(
             TableStyle(

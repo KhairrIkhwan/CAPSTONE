@@ -1,4 +1,4 @@
-"""One persisted tuition assistant for web and Telegram. Only explicit commands mutate bookings."""
+"""Run the persisted bilingual assistant. Booking changes require explicit commands."""
 
 import re
 import secrets
@@ -35,10 +35,12 @@ router = APIRouter(tags=["Chat"])
 
 
 class Message(BaseModel):
+    """Limit a chat request to one non-empty user message."""
     question: str = Field(min_length=1, max_length=1600)
 
 
 class Context(TypedDict, total=False):
+    """State passed between nodes in the shared assistant workflow graph."""
     user: User
     db: object
     chat: Conversation
@@ -53,14 +55,17 @@ class Context(TypedDict, total=False):
 
 
 def choose(ctx, en, ms):
+    """Select response text matching the conversation's detected language."""
     return ms if ctx["ms"] else en
 
 
 def includes(q, word):
+    """Match a whole word so short catalogue terms do not match substrings."""
     return bool(re.search(r"(?<!\w)" + re.escape(word.lower()) + r"(?!\w)", q))
 
 
 def extract(q, data, draft):
+    """Parse booking details from a message using the current catalogue."""
     lower = q.lower().strip()
     aliases = {
         "mathematics": ["maths", "math"],
@@ -229,7 +234,7 @@ def extract(q, data, draft):
 
 
 def consultation(q, data, preferences, booking=None, guest=False):
-    """Interpret browsing turns without giving the model a write-capable route."""
+    """Answer browsing turns without a write-capable route and offer registration handoff."""
     lower = q.casefold()
     lang = retrieval.language(q) or preferences.get("language", "en")
     if lower.strip(".!? ") in {
@@ -379,10 +384,12 @@ def consultation(q, data, preferences, booking=None, guest=False):
 
 
 def preferences_from(state):
+    """Recover saved recommendation preferences from the conversation state."""
     return {k: state[k] for k in ("year", "subjects", "plan") if k in state}
 
 
 def route(ctx):
+    """Choose the next assistant node from the user's intent and saved draft."""
     q = ctx["q"]
     lower = q.lower()
     draft = ctx["chat"].state or {}
@@ -466,6 +473,7 @@ def route(ctx):
 
 
 def reply(ctx, en, ms, **extra):
+    """Build a consistent bilingual response payload for the current turn."""
     return {
         "result": {
             "answer": choose(ctx, en, ms),
@@ -477,7 +485,7 @@ def reply(ctx, en, ms, **extra):
 
 
 def eligible_plans(data, subjects, count):
-    """Catalogue-backed eligibility; prices are never supplied by the LLM."""
+    """Filter plans by catalogue coverage and limits, using server-owned prices."""
     return sorted(
         (
             p
@@ -489,6 +497,7 @@ def eligible_plans(data, subjects, count):
 
 
 def recommendation(ctx):
+    """Recommend eligible tuition plans without creating a booking."""
     fields, draft, data = ctx["fields"], ctx["state"], ctx["data"]
     subjects = fields.get("subjects") or draft.get("subjects", [])
     count_match = re.search(
@@ -552,6 +561,7 @@ def recommendation(ctx):
 
 
 def read(ctx):
+    """Answer catalogue and knowledge questions without mutating enrolments."""
     db, user, chat, data = ctx["db"], ctx["user"], ctx["chat"], ctx["data"]
     action = ctx["route"]
     if action in ("primary", "secondary"):
@@ -734,6 +744,7 @@ def read(ctx):
 
 
 def policy(ctx):
+    """Answer policy questions from retrieved published source passages."""
     result = retrieval.agent.invoke(
         {"db": ctx["db"], "chat": ctx["chat"], "question": ctx["q"]}
     )
@@ -747,6 +758,7 @@ def policy(ctx):
 
 
 def prepare(ctx):
+    """Validate a booking proposal and ask the user to review its summary."""
     user, db, d, chat = ctx["user"], ctx["db"], ctx["data"], ctx["chat"]
     check(user.role == "parent", "Use a parent account to enrol a child.", 403)
     state = ctx["state"]
@@ -762,6 +774,7 @@ def prepare(ctx):
     state["ms"] = ctx["ms"]
 
     def prompt(key, en, ms):
+        """Store a language-matched missing-field question in the booking draft."""
         state["missing"] = key
         chat.state = dict(state)
         return reply(ctx, en, ms)
@@ -888,6 +901,7 @@ def prepare(ctx):
 
 
 def confirm(ctx):
+    """Recheck the proposal and reserve seats after explicit confirmation."""
     state = ctx["state"]
     db, user = ctx["db"], ctx["user"]
     check(
@@ -942,6 +956,7 @@ agent = graph.compile()
 
 
 def current_chat(db, user):
+    """Load or create the active persisted conversation for an account."""
     return db.scalar(
         select(Conversation)
         .filter_by(owner=user.id, archived=False)
@@ -951,6 +966,7 @@ def current_chat(db, user):
 
 
 def respond(db, user, q, channel="web"):
+    """Persist one chat turn and run the shared assistant graph."""
     throttle("chat:" + user.id, 40)
     check(q.strip() and len(q) <= 1600, "Message must contain 1–1600 characters.", 422)
     if conversation.sensitive(q):
@@ -988,11 +1004,13 @@ def respond(db, user, q, channel="web"):
 
 @router.post("/chat/messages")
 def message(data: Message, user: Actor, db: DB):
+    """Handle a signed-in user's chat message."""
     return respond(db, user, data.question)
 
 
 @router.get("/chat/conversations")
 def history(user: Actor, db: DB):
+    """Return the active conversation and its unexpired confirmation proposal."""
     chat = current_chat(db, user)
     if not chat:
         return {"messages": []}
@@ -1015,6 +1033,7 @@ def history(user: Actor, db: DB):
 
 @router.post("/chat/reset")
 def reset(user: Actor, db: DB):
+    """Archive the current chat and start a clean conversation."""
     db.scalar(select(User.id).filter_by(id=user.id).with_for_update())
     chat = current_chat(db, user)
     if chat:

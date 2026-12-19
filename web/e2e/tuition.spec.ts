@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+// Browser journeys exercise the user-visible portal against an isolated demo API.
 async function newFamily(page: Page) {
+  // Create a real test parent so booking, chat, and account flows use family permissions.
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.getByText("Register as a parent").click();
   await page.getByLabel("Full name").fill("Browser Parent");
@@ -11,6 +13,7 @@ async function newFamily(page: Page) {
   await expect(page.getByText(/Welcome back, Browser/)).toBeVisible();
 }
 test.beforeEach(async ({ page }) => {
+  // Optionally route API requests to TEST_API, then sign into the seeded demo workspace.
   if (process.env.TEST_API)
     await page.route("**/api/**", (route) => {
       const url = new URL(route.request().url());

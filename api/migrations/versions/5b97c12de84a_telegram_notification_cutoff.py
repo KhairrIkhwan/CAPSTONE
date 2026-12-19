@@ -14,6 +14,7 @@ depends_on = None
 
 
 def upgrade():
+    """Add a connection timestamp and set a cutoff for pre-existing Telegram links."""
     op.add_column(
         "users",
         sa.Column("telegram_linked_at", sa.DateTime(timezone=True), nullable=True),
@@ -27,4 +28,5 @@ def upgrade():
 
 
 def downgrade():
+    """Remove the Telegram connection timestamp added by this revision."""
     op.drop_column("users", "telegram_linked_at")

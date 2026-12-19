@@ -1,4 +1,6 @@
 "use client";
+// Portal entry handles authentication, navigation, data refresh, and feature views.
+
 import { useState, useEffect } from "react";
 import {
   LayoutDashboard,
@@ -54,7 +56,9 @@ import {
   roles,
 } from "@/lib/data";
 
+/** Select the public, login, handoff, or authenticated portal experience. */
 export default function Page() {
+  // Keep account state, loaded workspace data, view selection, and open dialogs together at the app boundary.
   const [config, setConfig] = useState<Config>(),
     [user, setUser] = useState<User | null>(),
     [data, setData] = useState<Data>(),
@@ -78,6 +82,7 @@ export default function Page() {
     [kind, setKind] = useState(""),
     [entry, setEntry] = useState<Entry>();
   async function refresh() {
+    // Fetch related workspace resources together so the portal renders a consistent snapshot.
     const [workspace, knowledge, me] = await Promise.all([
       api<Data>("workspace"),
       api<Article[]>("knowledge/documents"),
@@ -88,6 +93,7 @@ export default function Page() {
     setUser(me);
   }
   async function init() {
+    // Resolve URL-based sign-in, verification, Telegram handoff, and payment return state on first load.
     try {
       const cfg = await api<Config>("config");
       setConfig(cfg);
@@ -156,16 +162,19 @@ export default function Page() {
     };
   }, [user?.id, busy, modal]);
   function open(title: string) {
+    // Centralize modal opening so stale errors and mobile navigation are cleared consistently.
     setModal(title);
     setMobile(false);
     setError("");
   }
   function go(target: string) {
+    // Change the dashboard section and return the page to its starting position.
     setView(target);
     open("");
     window.scrollTo(0, 0);
   }
   function show(ref: string) {
+    // Open an enrolment by its human-readable reference.
     setReference(ref);
     open("Booking · " + ref);
   }
@@ -174,6 +183,7 @@ export default function Page() {
     open(c ? "Edit profile" : "Add child");
   }
   function enrol(c?: Child, s?: Slot) {
+    // Ensure a family profile exists before opening the class booking wizard.
     if (!data?.students.length) {
       setNotice("Start by adding a child profile.");
       edit();
@@ -184,6 +194,7 @@ export default function Page() {
     open("Enrol in classes");
   }
   async function run(fn: () => Promise<unknown>, message = "") {
+    // Wrap write actions with shared busy state, refresh, and user-facing feedback.
     if (busy) return;
     setBusy(true);
     setError("");
@@ -199,6 +210,7 @@ export default function Page() {
     }
   }
   async function logout() {
+    // Revoke the server session, clear browser handoff markers, and return to the public page.
     try {
       await api("auth/logout", {});
     } finally {
@@ -207,6 +219,7 @@ export default function Page() {
       location.replace("/");
     }
   }
+  // Keep startup visible until both configuration and the signed-in workspace are resolved.
   if (!config || user === undefined || (user && !data))
     return (
       <main className="min-h-screen grid place-items-center">
@@ -223,6 +236,7 @@ export default function Page() {
         </div>
       </main>
     );
+  // Telegram guest handoff pauses here until the user explicitly selects the account to link.
   if (user && telegramLink)
     return (
       <main className="min-h-screen grid place-items-center p-4">
@@ -277,6 +291,7 @@ export default function Page() {
         }}
       />
     );
+  // The same shell serves families and staff, with available views derived from the account role.
   const admin = user.role !== "parent",
     superAdmin = user.role === "super_admin",
     home = view === "Home";
@@ -319,6 +334,7 @@ export default function Page() {
           onClick={() => setMobile(false)}
         />
       )}
+      {/* Primary navigation and account actions stay fixed beside the current view. */}
       <aside>
         <Brand />
         <nav>
@@ -364,6 +380,7 @@ export default function Page() {
         </button>
       </aside>
       <main>
+        {/* Portal header controls, Malaysia date, notifications, and account menu. */}
         <header>
           <div className="flex gap-4 items-center">
             <button
@@ -419,6 +436,7 @@ export default function Page() {
             </button>
           </div>
         </header>
+        {/* Select the dashboard panel from the current view and account role. */}
         <div className="content">
           {(!home || admin) && (
             <div className="row heading">
@@ -477,6 +495,7 @@ export default function Page() {
             </div>
           )}
           {error && !modal && <p role="alert">{error}</p>}
+          {/* Families and staff receive different home panels and staff-only tools. */}
           {home && admin && <Overview data={data} go={go} show={show} />}
           {!admin && (home || view === "Schedule") && (
             <Family {...familyProps} full={!home} />
@@ -663,6 +682,7 @@ export default function Page() {
           )}
         </div>
       </main>
+      {/* Dialog content is selected by modal name and shares the portal busy state. */}
       {modal && (
         <Dialog title={modal} close={() => !busy && open("")}>
           <fieldset disabled={busy} className="min-w-0">

@@ -1,7 +1,10 @@
 "use client";
+// Client-side Radix dialog wrapper used throughout the portal.
+
 import * as D from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
+/** Accessible modal shell with backdrop dismissal, a title, and caller-provided content. */
 export function Dialog({
   title,
   children,

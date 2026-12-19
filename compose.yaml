@@ -1,3 +1,4 @@
+# Local stack: PostgreSQL stores application records and pgvector embeddings.
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -13,6 +14,7 @@ services:
       timeout: 3s
       retries: 20
   redis:
+    # Redis backs sessions, throttles, short-lived guest state, and cache versions.
     image: redis:7-alpine
     healthcheck:
       test: ["CMD","redis-cli","ping"]
@@ -20,6 +22,7 @@ services:
       timeout: 3s
       retries: 20
   api:
+    # The API waits for both stores before accepting requests.
     build: ./api
     env_file: .env
     environment:
@@ -36,6 +39,7 @@ services:
       timeout: 4s
       retries: 25
   web:
+    # Bind the development portal to localhost only.
     build: ./web
     ports:
       - "127.0.0.1:3001:3000"
@@ -43,4 +47,5 @@ services:
       api:
         condition: service_healthy
 volumes:
+  # Keep the database data across container restarts.
   db:

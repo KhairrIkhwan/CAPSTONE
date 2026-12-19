@@ -1,7 +1,10 @@
+/** Account controls for the portal brand, parent registration, and sign-in. */
+
 import { FormEvent, useState } from "react";
 import { GraduationCap } from "lucide-react";
 import { Button } from "./ui/button";
 import { api, Config, User } from "@/lib/data";
+/** Shared EduFlow wordmark used in account and portal entry points. */
 export function Brand() {
   return (
     <div className="brand">
@@ -23,10 +26,12 @@ export function Login({
   embedded?: boolean;
   initialRegister?: boolean;
 }) {
+  // Reuse one form for registration and login while keeping submission feedback local to the form.
   const [register, setRegister] = useState(initialRegister),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   async function login(e: FormEvent<HTMLFormElement>) {
+    // Send only the fields rendered for the selected authentication mode.
     e.preventDefault();
     setBusy(true);
     setError("");

@@ -1,3 +1,4 @@
+# Validate source, container images, database behavior, and browser journeys on pushes and pull requests.
 name: Verify EduFlow
 on: [push, pull_request, workflow_dispatch]
 permissions:
@@ -33,6 +34,7 @@ jobs:
           cp .env.example .env
           sed -i "s/^SECRET_KEY=.*/SECRET_KEY=$(openssl rand -hex 32)/; s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 20)/" .env
       - name: Build and start the stack
+        # Health and evaluation checks run against the same isolated Compose stack as integration tests.
         run: |
           docker compose up --build --wait --wait-timeout 180
           curl --fail --retry 10 --retry-connrefused --retry-delay 2 "$BASE_URL/api/health"

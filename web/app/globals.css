@@ -1,3 +1,4 @@
+/* Theme tokens and base browser controls shared across all routes. */
 @import "tailwindcss";
 @theme {
   --color-primary: #514be6;
@@ -116,6 +117,7 @@
     text-align: right;
   }
 }
+/* Portal frame, navigation rail, header, data cards, and tables. */
 .shell {
   --side: 231px;
 }
@@ -517,6 +519,7 @@ td:last-child {
   box-shadow: 0 5px 12px #22234418;
   z-index: 70;
 }
+/* Shared chat transcript, message bubbles, citation panels, and notices. */
 .assistant {
   display: flex;
   flex-direction: column;
@@ -632,6 +635,7 @@ td:last-child {
 .content {
   max-width: 1500px;
 }
+/* Family landing page, weekly lesson cards, subject badges, and booking choices. */
 .today,
 .lesson,
 .pill,
@@ -841,6 +845,7 @@ td:last-child {
 .dialog {
   overflow-wrap: anywhere;
 }
+/* Breakpoints progressively adapt the navigation and dashboard to smaller screens. */
 @media (max-width: 1150px) {
   .shell:not(.collapsed) {
     --side: 205px;

@@ -19,6 +19,7 @@ COOKIE = "eduflow_guest"
 
 
 def consult(db, key, question):
+    """Answer a guest turn using temporary state and public knowledge only."""
     throttle("guest:global", 180)
     throttle("guest:rate:" + key, 20)
     q = question.strip()
@@ -105,6 +106,7 @@ def consult(db, key, question):
 
 
 def browser_key(request, response):
+    """Read or issue the short-lived browser key for a guest session."""
     key = request.cookies.get(COOKIE, "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", key) or not cache.exists(
         "guest:session:" + key
@@ -119,11 +121,13 @@ def browser_key(request, response):
 
 @router.post("/guest/chat")
 def message(data: assistant.Message, request: Request, response: Response, db: DB):
+    """Accept a public assistant message without requiring an account."""
     throttle("guest:ip:" + (request.client.host if request.client else "unknown"), 60)
     return consult(db, browser_key(request, response), data.question)
 
 
 def transfer(db, user, key):
+    """Move an eligible guest draft to an account without overwriting active work."""
     if user.role != "parent" or user.email.endswith("@demo.invalid"):
         return False
     raw = cache.getdel("guest:draft:" + key)
@@ -145,6 +149,7 @@ def transfer(db, user, key):
 
 @router.post("/guest/claim")
 def claim(request: Request, response: Response, user: Actor, db: DB):
+    """Claim a guest draft after the user authenticates."""
     key = request.cookies.get(COOKIE, "")
     transferred = False
     if re.fullmatch(r"[A-Za-z0-9_-]{43}", key) and cache.getdel("guest:session:" + key):

@@ -13,6 +13,7 @@ from .retrieval import index
 
 
 def main():
+    """Create a staff account or rebuild knowledge-search passages from the CLI."""
     cli = argparse.ArgumentParser()
     sub = cli.add_subparsers(dest="cmd", required=True)
     create = sub.add_parser("create-user")

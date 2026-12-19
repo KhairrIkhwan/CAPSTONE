@@ -1,3 +1,5 @@
+"""Validate knowledge uploads and manage searchable source documents."""
+
 from io import BytesIO
 
 from fastapi import APIRouter, Form, HTTPException, UploadFile
@@ -14,6 +16,7 @@ router = APIRouter(tags=["Knowledge"])
 
 
 def extract(file):
+    """Extract text from a supported upload before indexing it as a source."""
     content = file.file.read(5_000_001)
     if len(content) > 5_000_000:
         raise HTTPException(413, "File exceeds 5 MB")
@@ -37,6 +40,7 @@ def extract(file):
 
 @router.get("/knowledge/documents")
 def articles(user: Actor, db: DB):
+    """List documents visible to the requesting account or public visitors."""
     documents = select(Source).where(Source.active)
     if user.role == "parent":
         documents = documents.where(Source.scope.in_(["family", "public"]))
@@ -52,6 +56,7 @@ def publish(
     public: bool = Form(False),
     file: UploadFile | None = None,
 ):
+    """Store an uploaded document and index its text for assistant retrieval."""
     throttle("upload:" + user.id, 12)
     kind, text = extract(file) if file else ("note", body)
     if not 1 <= len(text.strip()) <= 120000 or "\x00" in text:
@@ -77,6 +82,7 @@ def publish(
 
 @router.delete("/knowledge/documents/{key}")
 def remove(key: str, user: Staff, db: DB):
+    """Remove a staff-owned document and its indexed passages."""
     src = db.get(Source, key)
     if not src:
         raise HTTPException(404)
@@ -88,6 +94,7 @@ def remove(key: str, user: Staff, db: DB):
 
 @router.post("/knowledge/reindex")
 def reindex(user: Staff, db: DB):
+    """Rebuild passages after the embedding model or source text changes."""
     from sqlalchemy import delete
 
     from .models import Passage

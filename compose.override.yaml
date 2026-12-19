@@ -1,3 +1,4 @@
+# Optional host port for connecting local database tools to the Compose database.
 services:
   db:
     ports:

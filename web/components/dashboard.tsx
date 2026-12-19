@@ -1,3 +1,5 @@
+/** Reusable dashboard cards, family schedule, enrolment tables, and staff overview. */
+
 import { useState } from "react";
 import {
   GraduationCap,
@@ -32,6 +34,7 @@ import {
 import { Illustration } from "./art";
 import { Button } from "./ui/button";
 
+/** Choose a familiar subject icon and color for class and plan cards. */
 export function SubjectIcon({ name }: { name: string }) {
   const [Icon, color] = (
     {
@@ -48,6 +51,7 @@ export function SubjectIcon({ name }: { name: string }) {
     </span>
   );
 }
+/** Create a stable color and initials badge from a person's name. */
 export function Avatar({ name }: { name: string }) {
   return (
     <span
@@ -60,6 +64,7 @@ export function Avatar({ name }: { name: string }) {
     </span>
   );
 }
+/** Map enrolment and payment states to a compact status label. */
 export function Status({ status }: { status: string }) {
   return (
     <span
@@ -90,6 +95,7 @@ export function Records({
   recent?: boolean;
   more?: () => void;
 }) {
+  // Filter joined enrolment and payment rows once so tables, empty states, and CSV agree.
   const [query, setQuery] = useState(""),
     [filter, setFilter] = useState("");
   const rows = data.enrolments.map((e) => {
@@ -110,6 +116,7 @@ export function Records({
         .includes(query.toLowerCase()),
   );
   function exportCsv() {
+    // Quote each cell and download only the records currently shown by the filters.
     const lines = [
       ["Reference", "Student", "Plan", "Date", "Status", "Fee (MYR)"],
       ...visible.map(({ e, state }) => [
@@ -223,6 +230,7 @@ type ViewProps = {
   go: (s: string) => void;
   show: (ref: string) => void;
 };
+/** Show a parent's upcoming weekly lessons, family profiles, and pending bookings. */
 export function Family({
   data,
   go,
@@ -384,6 +392,7 @@ export function Family({
   );
 }
 
+/** Summarize staff-visible enrolments and catalogue capacity for administrators. */
 export function Overview({ data, show, go }: ViewProps) {
   const confirmed = data.enrolments.filter((e) => e.status === "CONFIRMED");
   const cards = [

@@ -1,3 +1,5 @@
+"""Create checkouts, process idempotent payment events, and enforce receipt access."""
+
 import os
 from datetime import timedelta
 
@@ -27,15 +29,18 @@ router = APIRouter(tags=["Payments"])
 
 
 def processor():
+    """Return Stripe's checkout client after checking provider configuration."""
     check(stripe_enabled(), "Stripe sandbox needs test credentials.", 503)
     return stripe.StripeClient(os.environ["STRIPE_SECRET_KEY"]).v1.checkout.sessions
 
 
 def payment(db, e):
+    """Find the payment row associated with an enrolment."""
     return db.scalar(select(Payment).filter_by(enrolment=e.id))
 
 
 def transition(db, e, p, status, event):
+    """Apply a payment event once and update enrolment, notification, and audit data."""
     if db.scalar(select(PaymentEvent.id).filter_by(event=event)):
         return
     db.add(PaymentEvent(event=event, payment=p.id, kind=status))
@@ -54,6 +59,7 @@ def transition(db, e, p, status, event):
 
 
 def expire(db):
+    """Release expired reservations that do not have a hosted checkout session."""
     # A hosted payment can race a local timer. Stripe owns expiry after a session exists.
     pending = (
         select(Enrolment)
@@ -71,11 +77,13 @@ def expire(db):
 
 
 class Checkout(BaseModel):
+    """Identify the pending enrolment for which the parent requests checkout."""
     reference: str
 
 
 @router.get("/payments/{key}")
 def status(key: str, db: DB, user: Actor):
+    """Return the caller's payment state without exposing provider checkout data."""
     p = mine(user, row(db, Payment, key))
     return {k: v for k, v in asdict(p).items() if k not in ("checkout", "url")}
 
@@ -86,6 +94,7 @@ def status(key: str, db: DB, user: Actor):
     responses={200: {"content": {"application/pdf": {}}}},
 )
 def receipt(ref: str, db: DB, user: Actor):
+    """Render a PDF only when the caller owns a settled and confirmed enrolment."""
     e = lookup(db, user, ref)
     p = payment(db, e)
     check(
@@ -106,6 +115,7 @@ def receipt(ref: str, db: DB, user: Actor):
 
 
 def start(db, user, ref):
+    """Reuse or create a checkout URL for a pending enrolment."""
     e = lookup(db, user, ref, True)
     check(e.owner == user.id and user.role == "parent", "Parent payment only", 403)
     check(e.status == "PENDING_PAYMENT", "Payment no longer pending.")
@@ -158,6 +168,7 @@ def start(db, user, ref):
 
 @router.post("/payments/checkout")
 def checkout(data: Checkout, user: Parent, db: DB):
+    """Persist checkout state and return the payment provider URL."""
     link = start(db, user, data.reference)
     commit(db)
     return {"url": link}
@@ -165,6 +176,7 @@ def checkout(data: Checkout, user: Parent, db: DB):
 
 @router.post("/payments/{ref}/simulate")
 def simulate(ref: str, user: Parent, db: DB, fail: bool = False):
+    """Simulate settlement only for demo enrolments in demo mode."""
     e = lookup(db, user, ref, True)
     p = payment(db, e)
     check(
@@ -182,6 +194,7 @@ def simulate(ref: str, user: Parent, db: DB, fail: bool = False):
 
 @router.post("/enrolments/{ref}/cancel")
 def cancel(ref: str, user: Parent, db: DB):
+    """Cancel a pending reservation and expire any hosted checkout first."""
     e = lookup(db, user, ref, True)
     check(e.status == "PENDING_PAYMENT", "Only pending enrolments can be cancelled.")
     p = payment(db, e)
@@ -199,6 +212,7 @@ def cancel(ref: str, user: Parent, db: DB):
 
 @router.post("/webhooks/stripe")
 async def stripe_webhook(request: Request, db: DB):
+    """Verify Stripe's signature and reconcile only the matching test checkout."""
     check(stripe_enabled(), "Stripe is not configured", 503)
     try:
         event = stripe.Webhook.construct_event(

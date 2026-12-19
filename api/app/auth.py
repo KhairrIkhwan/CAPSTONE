@@ -1,3 +1,5 @@
+"""Manage password and OIDC identity, session cookies, roles, and rate limits."""
+
 import os
 import secrets
 from datetime import datetime, timedelta
@@ -43,6 +45,7 @@ if oidc_enabled:
 
 
 class User(Record):
+    """Persist a parent or staff account and its active identity-provider links."""
     __tablename__ = "users"
     email: Mapped[str] = mapped_column(unique=True)
     name: Mapped[str]
@@ -56,6 +59,7 @@ class User(Record):
 
 
 def profile(u: User):
+    """Expose only the account fields needed by the browser."""
     return {
         "id": u.id,
         "name": u.name,
@@ -66,15 +70,18 @@ def profile(u: User):
 
 
 class Login(BaseModel):
+    """Validate the email and password accepted by the sign-in endpoint."""
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
 
 
 class Register(Login):
+    """Add the bounded display name required when creating a parent account."""
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
 
 
 def issue(user: User, response: Response):
+    """Create short-lived access and refresh sessions for a verified account."""
     if not user.enabled:
         raise HTTPException(403, "Account disabled")
     if not user.verified:
@@ -106,6 +113,7 @@ def issue(user: User, response: Response):
 
 @router.post("/refresh")
 def renew(request: Request, response: Response, db: DB):
+    """Rotate a one-time refresh cookie and issue a fresh access session."""
     value = cache.getdel("refresh:" + request.cookies.get("refresh", ""))
     if not value:
         raise HTTPException(401, "Please sign in again")
@@ -118,6 +126,7 @@ def renew(request: Request, response: Response, db: DB):
 
 
 def current(request: Request, db: DB):
+    """Resolve and validate the current cookie-backed session."""
     try:
         data = jwt.decode(
             request.cookies.get("session", ""),
@@ -141,7 +150,9 @@ Actor = Annotated[User, Depends(current)]
 
 
 def require(*roles):
+    """Build a dependency that allows only the listed account roles."""
     def check(user: Actor):
+        """Reject callers whose active role is outside the allowed set."""
         if user.role not in roles:
             raise HTTPException(403, "Insufficient permissions")
         return user
@@ -150,12 +161,14 @@ def require(*roles):
 
 
 def throttle(key: str, limit: int, seconds: int = 60):
+    """Count attempts atomically in Redis and reject requests above the limit."""
     count, _ = cache.pipeline().incr(key).expire(key, seconds, nx=True).execute()
     if count > limit:
         raise HTTPException(429, "Too many attempts. Try again later.")
 
 
 def save(db, user):
+    """Persist an account and turn duplicate-email races into a conflict response."""
     db.add(user)
     try:
         db.commit()
@@ -168,6 +181,7 @@ def save(db, user):
 
 @router.post("/register", status_code=201)
 def register(data: Register, db: DB, response: Response):
+    """Create a parent account and require email verification outside demo mode."""
     throttle("register:" + data.email.lower(), 5)
     user = User(
         name=data.name.strip(),
@@ -188,6 +202,7 @@ def register(data: Register, db: DB, response: Response):
 
 
 def send_verification(user, data):
+    """Email a short-lived verification link and store its pending account data."""
     import json
     import smtplib
     from email.message import EmailMessage
@@ -227,11 +242,13 @@ def send_verification(user, data):
 
 
 class Verification(BaseModel):
+    """Carry the one-time email verification token submitted by the browser."""
     code: str
 
 
 @router.post("/verify")
 def verify(data: Verification, db: DB, response: Response):
+    """Consume a one-time verification code, create the account, and sign in."""
     import json
 
     value = cache.getdel("verify:" + data.code)
@@ -244,6 +261,7 @@ def verify(data: Verification, db: DB, response: Response):
 
 @router.post("/login")
 def login(data: Login, db: DB, response: Response):
+    """Check credentials with a timing-safe fallback and issue a session."""
     email = data.email.lower()
     throttle("login:" + email, 10)
     user = db.scalar(select(User).where(User.email == email))
@@ -258,11 +276,13 @@ def login(data: Login, db: DB, response: Response):
 
 @router.get("/me")
 def me(user: Actor):
+    """Return the authenticated account's browser-safe profile."""
     return profile(user)
 
 
 @router.post("/logout")
 def logout(request: Request, response: Response):
+    """Revoke access and refresh sessions and clear both authentication cookies."""
     # Logout must revoke a surviving refresh session even if the access JWT
     # has expired. An absent or invalid cookie is safe to discard.
     value = cache.getdel("refresh:" + request.cookies.get("refresh", ""))
@@ -288,6 +308,7 @@ def logout(request: Request, response: Response):
 
 @router.get("/oidc")
 async def start(request: Request):
+    """Start the configured OpenID Connect authorization redirect."""
     if not oidc_enabled:
         raise HTTPException(503, "Single sign-on is not configured")
     return await oauth.provider.authorize_redirect(
@@ -297,6 +318,7 @@ async def start(request: Request):
 
 @router.get("/callback")
 async def callback(request: Request, db: DB):
+    """Validate the identity-provider response and resolve its account."""
     if not oidc_enabled:
         raise HTTPException(503, "Single sign-on is not configured")
     try:

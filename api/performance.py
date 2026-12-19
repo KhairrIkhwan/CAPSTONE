@@ -22,9 +22,11 @@ LEVELS = (1, 5, 10)
 
 
 def latency(samples):
+    """Summarize the sample count and nearest-rank latency percentiles."""
     ordered = sorted(samples)
 
     def percentile(p):
+        """Select one percentile from the sorted timing samples."""
         return round(ordered[math.ceil(len(ordered) * p) - 1], 3)
 
     return {
@@ -36,12 +38,14 @@ def latency(samples):
 
 
 def catalogue_benchmark():
+    """Compare cold and warm catalogue reads, their query counts, and results."""
     cold_times, warm_times, cold_sql, warm_sql = [], [], [], []
     comparable = True
     with engine.connect() as connection, Session(bind=connection) as db:
         statements = 0
 
         def count_sql(*args):
+            """Count SQL statements issued by the current catalogue read."""
             nonlocal statements
             statements += 1
 
@@ -81,7 +85,9 @@ def catalogue_benchmark():
 
 
 def api_benchmark(client, requests):
+    """Measure endpoint latency and success rate at each configured concurrency."""
     def fetch(_):
+        """Time one class-catalogue request and record whether its response is valid."""
         start = time.perf_counter()
         response = client.get("/api/v1/classes")
         elapsed = (time.perf_counter() - start) * 1000
@@ -113,6 +119,7 @@ def api_benchmark(client, requests):
 
 
 def retrieval_benchmark(db):
+    """Measure offline retrieval latency against labelled policy questions."""
     cases = json.loads(Path(__file__).with_name("evaluation.json").read_text())
     queries = [(q, truth[0]) for kind, q, *truth in cases if kind == "policy"]
     timings, hits = [], 0
@@ -133,6 +140,7 @@ def retrieval_benchmark(db):
 
 
 def main():
+    """Validate isolation, run offline benchmarks, and optionally enforce thresholds."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--requests", type=int, default=60, choices=(30, 60, 120))
     parser.add_argument("--check", action="store_true")

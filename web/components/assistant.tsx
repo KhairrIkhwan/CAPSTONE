@@ -1,7 +1,10 @@
+/** Signed-in chat UI for persisted answers, citations, recommendations, and booking confirmation. */
+
 import { useState, useEffect, useRef } from "react";
 import { Sparkles, Plus, BookOpen, Send, ArrowRight, Clock } from "lucide-react";
 import { api, Config, Summary, days } from "@/lib/data";
 import { Button } from "./ui/button";
+// A transcript item contains one persisted exchange and any cited knowledge passages.
 type Message = {
   id: string;
   answer: string;
@@ -23,6 +26,7 @@ export default function Assistant({
   pay: (s: string) => void;
   pending: string[];
 }) {
+  // Confirmation state is mirrored from the server so refreshes and multiple channels stay consistent.
   const [followups, setFollowups] = useState<string[]>([]);
   const [items, setItems] = useState<Message[]>([]),
     [q, setQ] = useState(""),
@@ -37,6 +41,7 @@ export default function Assistant({
   const countdown = String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0");
   const end = useRef<HTMLDivElement>(null);
   async function load() {
+    // Rehydrate the active conversation and convert its server deadline to a monotonic browser clock.
     const h = await api("chat/conversations");
     setItems(h.messages);
     setCode(h.confirm || "");
@@ -69,6 +74,7 @@ export default function Assistant({
     end.current?.scrollIntoView({ block: "nearest" });
   }, [items, busy]);
   async function send(question: string) {
+    // Route resets separately and keep confirmation messages inside the server's expiry window.
     if (busy || !question.trim()) return;
     if (question.startsWith("/confirm ") && (deadline === null || performance.now() >= deadline)) {
       setClock(performance.now());

@@ -1,3 +1,5 @@
+"""Connect Telegram chats, process inbound updates, and deliver queued notices."""
+
 import hmac
 import json
 import os
@@ -27,6 +29,7 @@ telegram = bool(token and bot and len(tg_secret) >= 16)
 
 @router.post("/telegram")
 def link(user: Actor):
+    """Return instructions for connecting the signed-in account to Telegram."""
     if not telegram:
         raise HTTPException(503, "Configure the Telegram bot first")
     code = secrets.token_urlsafe(24)
@@ -36,11 +39,13 @@ def link(user: Actor):
 
 
 class GuestLink(BaseModel):
+    """Validate the temporary guest handoff token submitted by a parent."""
     code: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
 
 
 @router.post("/telegram/guest-link")
 def guest_link(data: GuestLink, user: Actor):
+    """Create an expiring link that a guest must confirm in Telegram."""
     if not telegram or user.role != "parent" or user.email.endswith("@demo.invalid"):
         raise HTTPException(403, "Parent Telegram linking unavailable")
     throttle("telegram:claim:" + user.id, 5)
@@ -67,6 +72,7 @@ def guest_link(data: GuestLink, user: Actor):
 
 
 def guest_buttons(cid):
+    """Build Telegram actions for the current guest consultation."""
     code = secrets.token_urlsafe(24)
     cache.setex("telegram:guest:" + code, 900, cid)
     return [
@@ -76,6 +82,7 @@ def guest_buttons(cid):
 
 @router.delete("/telegram")
 def unlink(user: Actor, db: DB):
+    """Disconnect Telegram and stop notification delivery for this account."""
     # Serialize connection changes with the notification delivery worker.
     user = db.get(User, user.id, with_for_update=True, populate_existing=True)
     cache.delete("latest:" + user.id)
@@ -86,6 +93,7 @@ def unlink(user: Actor, db: DB):
 
 
 def send(cid, text, buttons=None):
+    """Send a text message and optional inline keyboard to a Telegram chat."""
     body = {"chat_id": cid, "text": text[:4000]}
     if buttons:
         if all(
@@ -104,6 +112,7 @@ def send(cid, text, buttons=None):
 
 
 def browse_buttons(result, cid, user):
+    """Turn assistant follow-up choices into Telegram callback buttons."""
     buttons = []
     for i, citation in enumerate(result.get("citations", []), 1):
         key = secrets.token_urlsafe(12)
@@ -130,6 +139,7 @@ def browse_buttons(result, cid, user):
 
 
 def show_citation(db, cid, user, key, callback_id):
+    """Resolve a citation callback against a currently published source."""
     owner = user.id if user else "guest"
     raw = cache.get(f"telegram:cite:{cid}:{owner}:{key}")
     text = "This source is no longer available here. Ask the policy question again for a fresh copy."
@@ -167,7 +177,7 @@ def show_citation(db, cid, user, key, callback_id):
 
 
 def demo_registration(db, cid, question, message):
-    """Local demo only. Never route registration replies through the AI."""
+    """Handle local demo registration separately from the AI conversation flow."""
     key = "telegram:registration:" + cid
     command = question.lower()
     is_password = command == "/password" or command.startswith("/password ")
@@ -272,6 +282,7 @@ def demo_registration(db, cid, question, message):
 
 
 def deliver(db):
+    """Send queued account notifications and mark successfully delivered items."""
     if not telegram:
         return
     for n, u in db.execute(
@@ -298,6 +309,7 @@ def deliver(db):
 
 @router.post("/webhooks/telegram")
 def handle(request: Request, update: dict, db: DB):
+    """Authenticate Telegram webhook requests before dispatching updates."""
     if not telegram or not hmac.compare_digest(
         request.headers.get("x-telegram-bot-api-secret-token", ""), tg_secret
     ):
@@ -306,6 +318,7 @@ def handle(request: Request, update: dict, db: DB):
 
 
 def process(update, db):
+    """Handle one Telegram message or callback and preserve state on errors."""
     # Telegram can send non-text events; ignore them without taking down the
     # worker. The webhook is authenticated separately before dispatch.
     if not isinstance(update, dict) or type(update.get("update_id")) is not int:
@@ -551,6 +564,7 @@ def process(update, db):
 
 
 def poll():
+    """Poll Telegram when webhooks are unavailable and retry transient failures."""
     if not telegram:
         raise SystemExit("Configure Telegram before polling.")
     offset = 0

@@ -1,3 +1,4 @@
+// Next.js TypeScript settings. Aliases let app code import from the web root with @/.
 {
   "compilerOptions": {
     "target": "ES2022",
@@ -22,6 +23,7 @@
     },
     "allowJs": true
   },
+  // Include app code and generated Next.js route types in the type check.
   "include": [
     "next-env.d.ts",
     "**/*.ts",

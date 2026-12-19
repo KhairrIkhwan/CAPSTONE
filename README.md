@@ -39,6 +39,8 @@ Open [the eight-slide presentation](docs/presentation.html) in a browser from a 
 
 ## Engineering
 
+For a file map and walkthrough of the main request, booking, payment, and assistant flows, see the [code guide](docs/code-guide.md).
+
 | Component | Implementation |
 | --- | --- |
 | Portal | Next.js, React, TypeScript, Tailwind CSS and shadcn-style Radix components |

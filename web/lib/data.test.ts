@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { schedule, money, initials, label, type Enrolment } from "./data";
+// Keep browser-side formatting and Malaysia-time schedule rules deterministic.
 test("ringgit and booking state formatting", () => {
   expect(money(1200)).toBe("RM 1,200");
   expect(initials("Nadia Rahman")).toBe("NR");

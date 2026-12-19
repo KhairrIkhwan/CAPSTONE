@@ -1,5 +1,6 @@
-# Use only with a separate Compose project (-p eduflow-perf).
-# No web port is published; providers are disabled.
+# Use with a separate Compose project name such as -p eduflow-perf.
+# Disable external providers to make the synthetic benchmark reproducible and offline.
+# No web port is published; the API benchmark uses an in-process test client.
 services:
   api:
     environment:

@@ -1,3 +1,5 @@
+/** Public assistant UI with a separate, explicit parent-registration flow. */
+
 import { useEffect, useRef, useState } from "react";
 import { Send, Sparkles } from "lucide-react";
 import { api, Config, User } from "@/lib/data";
@@ -6,6 +8,7 @@ import { Button } from "./ui/button";
 
 type Message = { question: string; answer: string; registration?: boolean; choices?: string[]; citations: {title: string; text: string}[] };
 
+/** Render public consultation and pass the completed account to the portal shell. */
 export default function Guest({config, complete, initialForm}: {
   config: Config; complete: (u: User) => void; initialForm?: "register" | "login";
 }) {
@@ -24,6 +27,7 @@ export default function Guest({config, complete, initialForm}: {
   }, [items, busy, error]);
 
   function beginRegistration() {
+    // Start a local registration conversation without sending identity fields to guest chat.
     setForm("");
     setDetails({name: "", email: ""});
     setQuestion("");
@@ -33,6 +37,7 @@ export default function Guest({config, complete, initialForm}: {
   }
 
   function cancelRegistration() {
+    // Discard unfinished registration input and return to consultation mode.
     setStep("");
     setDetails({name: "", email: ""});
     setQuestion("");
@@ -40,6 +45,7 @@ export default function Guest({config, complete, initialForm}: {
   }
 
   async function registerReply(q: string) {
+    // Validate name, email, and password in order, then send credentials only to auth/register.
     if (step === "verify") return;
     if (q === "/register" && step !== "password") { beginRegistration(); return; }
     if (q === "/cancel" && step !== "password") {
@@ -91,6 +97,7 @@ export default function Guest({config, complete, initialForm}: {
     } finally { setBusy(false); }
   }
   async function send(q: string) {
+    // Keep consultation messages on the guest endpoint and hand registration requests to the local form.
     if (!q.trim() || busy) return;
     if (step) { await registerReply(q); return; }
     if (q.trim().toLowerCase() === "/register") { beginRegistration(); return; }

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 
 class Interpretation(BaseModel):
+    """Constrain model output to validated read modes and extracted preferences."""
     intent: Literal[
         "welcome",
         "overview",
@@ -33,12 +34,14 @@ class Interpretation(BaseModel):
 
 
 def model():
+    """Return the configured language model when an API key is available."""
     return ChatOpenAI(
         model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), timeout=10, max_retries=0
     )
 
 
 def interpret(question, preferences, data):
+    """Classify a turn with structured model output or a local rules fallback."""
     if not os.getenv("OPENAI_API_KEY"):
         return None
     context = {
@@ -135,12 +138,14 @@ NEXT = {
 
 
 def choices(mode, language):
+    """Return concise follow-up prompts for the active response mode."""
     locale = (language or "en").lower().split("-")[0]
     labels = CHOICES.get(locale, CHOICES["en"])
     return [labels[key] for key in NEXT.get(mode, ())]
 
 
 def picked(question):
+    """Normalize a quick-reply selection into its underlying request."""
     for locale, labels in CHOICES.items():
         for intent, label in labels.items():
             if question.casefold() == label.casefold():
@@ -149,6 +154,7 @@ def picked(question):
 
 
 def localize(result, language):
+    """Translate known catalogue labels while retaining validated result fields."""
     result = dict(result)
     years = result.pop("year_choices", [])
     if years:
@@ -214,6 +220,7 @@ SOCIAL = {
 
 
 def social(question):
+    """Recognize greetings and conversational turns outside tuition tasks."""
     q = re.sub(r"[.!?,\s]+$", "", question.casefold()).strip()
     for intent, pattern in (
         (
@@ -231,6 +238,7 @@ def social(question):
 
 
 def sensitive(q):
+    """Detect credentials and personal data that should not enter chat history."""
     return bool(
         re.search(
             r"/(?:password|link|start)\s+\S|\b(?:password|passcode|kata laluan|api[ _-]?key|bot token)\s*(?:[:=]|is\b|saya\b|\s+\S)|[\w.+-]+@[\w.-]+\.\w+|\b[a-f\d]{48,}\b|\bsk-[\w-]{12,}|\b\d{6,}:[\w-]{20,}",
@@ -241,6 +249,7 @@ def sensitive(q):
 
 
 def protected():
+    """Describe booking states that read-only questions must preserve."""
     return dict(
         answer="Please use the secure account form for sign-in details.",
         mode="registration",

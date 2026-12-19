@@ -62,6 +62,7 @@ with TestClient(app, headers={"x-eduflow": "1"}) as client, Session(engine) as d
 
 
 def p95(times):
+    """Return the nearest-rank 95th percentile in milliseconds."""
     return round(sorted(times)[math.ceil(0.95 * len(times)) - 1], 1)
 
 

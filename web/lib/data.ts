@@ -1,3 +1,5 @@
+/** Shared browser types, formatting helpers, API transport, and timetable logic. */
+
 export type User = {
   id: string;
   name: string;
@@ -36,6 +38,7 @@ export async function api<T = any>(
   method = body === undefined ? "GET" : "POST",
   retry = true,
 ): Promise<T> {
+  // FormData supplies its own content type boundary, while JSON requests use the API's expected format.
   const multipart = body instanceof FormData;
   const res = await fetch("/api/v1/" + path, {
     method,
@@ -51,6 +54,7 @@ export async function api<T = any>(
     retry &&
     (!path.startsWith("auth/") || path === "auth/me")
   ) {
+    // Share one refresh request when several API calls fail at the same time.
     refreshing ??= api("auth/refresh", {}, "POST", false).finally(() => {
       refreshing = null;
     });
@@ -59,6 +63,7 @@ export async function api<T = any>(
   }
   const result = await res.json().catch(() => null);
   if (!res.ok) {
+    // Convert both field-validation errors and ordinary API errors for the UI.
     const problem = result?.detail;
     throw new Error(
       Array.isArray(problem)
@@ -179,6 +184,7 @@ export const days = [
 export const label = (state: string) =>
   state[0] + state.slice(1).toLowerCase().replaceAll("_", " ");
 export function schedule(records: Enrolment[], time = Date.now()) {
+  // Shift UTC into Malaysia time before comparing the weekday and local class time.
   const local = new Date(time + 8 * 3600_000),
     today = (local.getUTCDay() + 6) % 7;
   return records

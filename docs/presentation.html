@@ -1,9 +1,11 @@
 <!doctype html>
+<!-- Self-contained capstone slides. Images and the demo video load from the docs folder. -->
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EduFlow AI • Capstone demonstration</title>
 <style>
+/* Screen, mobile, and print rules share one stylesheet for the slide deck. */
 *{box-sizing:border-box}
 body{margin:0;background:#f5f6fd;color:#171e39;font-family:Inter,"Segoe UI",Arial,sans-serif}
 main{max-width:1600px;margin:auto}
@@ -34,23 +36,27 @@ button:disabled{opacity:.4;cursor:default}
 </style>
 <main>
 <section class="cover">
+<!-- Cover introduces EduFlow and the parent-facing portal. -->
 <div><h1>EduFlow <strong>AI</strong></h1>
 <p>Online tuition enrolment in English and Malay</p></div>
 <img class="mobile" src="mobile.png" alt="A parent’s mobile view of the tuition portal">
 </section>
 <section>
+<!-- Compare the centre's former manual intake with parent self-service. -->
 <div><h2>Family registration</h2>
 <p>When a parent registers through WhatsApp, staff have to copy the child’s details into the centre’s records and check the timetable.</p>
 <p>In EduFlow, the parent chooses weekly classes for each child. The centre can focus on questions and booking conflicts.</p></div>
 <img src="dashboard.png" alt="The parent dashboard with children and upcoming lessons">
 </section>
 <section>
+<!-- Demonstrate the bilingual booking request and review stage. -->
 <div><h2>A booking in Malay</h2>
 <blockquote lang="ms">“Saya nak daftar Adam, Darjah 5, Matematik dan English, pakej Basic.”</blockquote>
 <p>The assistant checks available classes and shows Adam’s tutors and schedule. The parent has five minutes to confirm the sample fee of <strong>RM120</strong> for one month.</p></div>
 <img src="chat.png" alt="Review of the sample booking before confirmation">
 </section>
 <section class="single">
+<!-- Show how catalogue, policy sources, and staff support answer different questions. -->
 <div><h2>Where the assistant gets its answers</h2>
 <table><thead><tr><th>Parent’s question</th><th>Source</th></tr></thead>
 <tbody><tr><td>“Can I request a refund?”</td><td>The centre’s published guides, with citations</td></tr>
@@ -59,18 +65,21 @@ button:disabled{opacity:.4;cursor:default}
 <p>LangGraph routes each question. If the assistant lacks evidence, the parent can send the question to staff with <strong>/support</strong>.</p></div>
 </section>
 <section>
+<!-- Explain server-side payment checks and the shared staff view. -->
 <div><h2>Payment and confirmation</h2>
 <p>A booking holds seats while the parent pays. In Stripe sandbox mode, the API checks the signed event against the booking amount and currency before it confirms enrolment.</p>
 <p>The family receives a receipt. Staff see the same booking reference on the dashboard.</p></div>
 <img src="admin.png" alt="Staff dashboard showing enrolment status and payment totals">
 </section>
 <section>
+<!-- Show the local simulated checkout recording. -->
 <div><h2>Demo checkout</h2>
 <p>This recording follows a fictional family through registration and shows the result in the admin portal.</p>
 <p>The demo simulates payment locally. Separate tests check signed Stripe events and duplicate deliveries.</p></div>
 <video controls playsinline preload="metadata" aria-label="Silent screen recording of the web booking, simulated checkout and dashboard" src="tuition-demo.webm"></video>
 </section>
 <section class="single">
+<!-- Summarize offline evaluation results and their sample limits. -->
 <div><h2>Results on synthetic examples</h2>
 <table><thead><tr><th>Offline check</th><th>Result</th></tr></thead><tbody>
 <tr><td>Intent matched the expected category</td><td>24 of 24 prompts</td></tr>
@@ -80,6 +89,7 @@ button:disabled{opacity:.4;cursor:default}
 <p>The test used five guides and a small set of known prompts. A larger independent sample will help assess how well the assistant handles unfamiliar wording.</p></div>
 </section>
 <section class="single">
+<!-- Describe the measures proposed for a future centre pilot. -->
 <div><h2>What a centre pilot would measure</h2>
 <p>Does self-service registration reduce the work required for each completed booking?</p>
 <p>Staff would process comparable fictional cases through WhatsApp and EduFlow. The study would track elapsed time, staff minutes, corrections and requests for developer help.</p>
@@ -90,9 +100,11 @@ button:disabled{opacity:.4;cursor:default}
 <button id="back">Previous</button><span role="status"></span><button id="next">Next</button>
 </nav>
 <script>
+// Keep one active slide, update navigation controls, and pause videos off-screen.
 const pages=[...document.querySelectorAll("section")], back=document.querySelector("#back"),next=document.querySelector("#next");
 let n=0;
 function show(index){
+  // Clamp the selected page and synchronize the hash, status text, and visible slide.
   n=Math.min(pages.length-1, Math.max(0,index));
   pages.forEach((page,i)=>{page.classList.toggle("current",i===n);if(i!==n)page.querySelector("video")?.pause()});
   back.disabled=n===0;
@@ -105,6 +117,7 @@ show(parseInt(location.hash.slice(1),10)-1||0);
 back.onclick=()=>show(n-1);
 next.onclick=()=>show(n+1);
 document.addEventListener("keydown",e=>{
+  // Ignore presentation shortcuts while the recording controls have focus.
   if(e.target.tagName==="VIDEO")return;
   if(e.key==="ArrowRight"||e.key==="PageDown")show(n+1);
   if(e.key==="ArrowLeft"||e.key==="PageUp")show(n-1);

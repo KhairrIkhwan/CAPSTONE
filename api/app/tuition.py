@@ -41,6 +41,7 @@ ACTIVE = ["PENDING_PAYMENT", "CONFIRMED"]
 
 
 def stripe_enabled():
+    """Enable live checkout only when Stripe test credentials are configured."""
     return bool(
         os.getenv("STRIPE_SECRET_KEY", "").startswith("sk_test_")
         and os.getenv("STRIPE_WEBHOOK_SECRET")
@@ -48,22 +49,26 @@ def stripe_enabled():
 
 
 class Input(BaseModel):
+    """Base request model that rejects fields the API does not explicitly accept."""
     model_config = ConfigDict(extra="forbid")
 
 
 class Child(Input):
+    """Validated student profile fields with an optional staff-selected owner."""
     name: Name
     year: int = Field(ge=1, le=6)
     owner: str | None = None
 
 
 class Course(Input):
+    """English and Malay labels plus publication status for a catalogue subject."""
     name: Name
     malay: Name
     active: bool = True
 
 
 class Lesson(Input):
+    """Tutor, year, schedule, subject, and capacity for a weekly class."""
     year: int = Field(ge=1, le=6)
     tutor: Name
     subject: str
@@ -74,6 +79,7 @@ class Lesson(Input):
 
 
 class Package(Input):
+    """Monthly plan price, class limit, and eligible subject list."""
     name: Name
     price: int = Field(ge=2, le=10000)
     limit: int = Field(ge=1, le=12)
@@ -82,22 +88,26 @@ class Package(Input):
 
 
 class Selection(Input):
+    """Student, plan, and class identifiers submitted for quote validation."""
     student: str
     plan: str
     classes: list[str] = Field(min_length=1, max_length=12)
 
 
 class Booking(Selection):
+    """A selection paired with its verified quote and idempotency key."""
     quote: str
     request_key: str = Field(min_length=12, max_length=100)
 
 
 def check(ok, detail, code=409):
+    """Turn failed business-rule checks into consistent HTTP errors."""
     if not ok:
         raise HTTPException(code, detail)
 
 
 def row(db, model, key, lock=False):
+    """Load a required record and optionally lock it during a transaction."""
     obj = db.get(
         model, key, with_for_update=True if lock else None, populate_existing=lock
     )
@@ -106,19 +116,23 @@ def row(db, model, key, lock=False):
 
 
 def mine(user, obj):
+    """Hide another parent's record by applying the same response as a missing row."""
     check(user.role != "parent" or obj.owner == user.id, "Record unavailable", 404)
     return obj
 
 
 def audit(db, user, ref, description):
+    """Queue an audit record for the current database transaction."""
     db.add(Audit(actor=user.id, reference=ref, description=description))
 
 
 def notify(db, e, message):
+    """Queue a notification for the enrolment owner."""
     db.add(Notification(owner=e.owner, reference=e.reference, message=message))
 
 
 def commit(db):
+    """Commit a transaction and translate uniqueness races into a conflict."""
     try:
         db.commit()
     except IntegrityError:
@@ -127,10 +141,12 @@ def commit(db):
 
 
 def asdict(obj):
+    """Convert mapped database columns into a plain response-ready dictionary."""
     return {col.name: getattr(obj, col.name) for col in obj.__table__.columns}
 
 
 def occupancy(db):
+    """Count seats reserved by pending-payment and confirmed enrolments."""
     return dict(
         db.execute(
             select(EnrolmentItem.slot, func.count())
@@ -142,6 +158,7 @@ def occupancy(db):
 
 
 def catalogue(db, all_rows=False):
+    """Load cached class and plan data, then calculate live seat availability."""
     # Versioned keys keep in-flight reads from repopulating an invalidated catalogue.
     key = "tuition:catalogue:" + (cache.get("catalogue_version") or "0")
     raw = cache.get(key)
@@ -178,6 +195,7 @@ def catalogue(db, all_rows=False):
 
 
 def store(db, user, model, data, key=None):
+    """Create or edit a catalogue record and invalidate cached catalogue data."""
     obj = row(db, model, key, True) if key else model()
     values = data.model_dump()
     subjects = values.pop("subjects", None)
@@ -225,50 +243,60 @@ def store(db, user, model, data, key=None):
 
 @router.get("/subjects")
 def subjects(db: DB, user: Actor):
+    """Return active subjects to families and the full catalogue to staff."""
     return catalogue(db, user.role != "parent")["subjects"]
 
 
 @router.get("/classes")
 def classes(db: DB, user: Actor):
+    """Return classes with availability calculated from current reservations."""
     return catalogue(db, user.role != "parent")["classes"]
 
 
 @router.get("/plans")
 def plans(db: DB, user: Actor):
+    """Return plans and their eligible subjects for the requesting role."""
     return catalogue(db, user.role != "parent")["plans"]
 
 
 @router.post("/subjects", status_code=201)
 def add_subject(data: Course, user: Staff, db: DB):
+    """Create a catalogue subject through the shared validation and audit path."""
     return store(db, user, Subject, data)
 
 
 @router.post("/classes", status_code=201)
 def add_class(data: Lesson, user: Staff, db: DB):
+    """Create a class through the shared schedule and capacity checks."""
     return store(db, user, Class, data)
 
 
 @router.post("/plans", status_code=201)
 def add_plan(data: Package, user: Staff, db: DB):
+    """Create a plan and attach its eligible subjects."""
     return store(db, user, Plan, data)
 
 
 @router.patch("/subjects/{key}")
 def edit_subject(key: str, data: Course, user: Staff, db: DB):
+    """Update a subject and refresh cached catalogue data."""
     return store(db, user, Subject, data, key)
 
 
 @router.patch("/classes/{key}")
 def edit_class(key: str, data: Lesson, user: Staff, db: DB):
+    """Update a class while protecting schedules with reserved seats."""
     return store(db, user, Class, data, key)
 
 
 @router.patch("/plans/{key}")
 def edit_plan(key: str, data: Package, user: Staff, db: DB):
+    """Update plan details and replace its eligible-subject links."""
     return store(db, user, Plan, data, key)
 
 
 def students_for(db, user):
+    """List students visible to this parent or to authorized staff."""
     q = select(Student).where(Student.active).order_by(Student.name)
     return db.scalars(
         q.where(Student.owner == user.id) if user.role == "parent" else q
@@ -277,10 +305,12 @@ def students_for(db, user):
 
 @router.get("/students")
 def students(user: Actor, db: DB):
+    """List active student profiles visible to this user."""
     return students_for(db, user)
 
 
 def child(db, user, data):
+    """Check ownership and validity of a student selected for enrolment."""
     owner = data.owner or user.id
     check(
         user.role != "parent" or user.id == owner,
@@ -297,12 +327,14 @@ def child(db, user, data):
 
 @router.post("/students", status_code=201)
 def add_student(user: Actor, db: DB, data: Child):
+    """Create a student profile owned by the selected parent account."""
     s = child(db, user, data)
     commit(db)
     return s
 
 
 def booked(db, key):
+    """Check whether a student has an active reservation or confirmed booking."""
     return db.scalar(
         select(Enrolment.id)
         .where(Enrolment.student == key, Enrolment.status.in_(ACTIVE))
@@ -312,6 +344,7 @@ def booked(db, key):
 
 @router.patch("/students/{key}")
 def edit_student(key: str, data: Child, user: Actor, db: DB):
+    """Update an owned student without changing year during an active enrolment."""
     s = mine(user, row(db, Student, key, True))
     check(not data.owner or data.owner == s.owner, "Cannot change parent", 403)
     check(
@@ -326,6 +359,7 @@ def edit_student(key: str, data: Child, user: Actor, db: DB):
 
 @router.delete("/students/{key}")
 def archive_student(key: str, user: Actor, db: DB):
+    """Archive a student only after active enrolments have ended."""
     s = mine(user, row(db, Student, key, True))
     check(not booked(db, key), "Finish active enrolments before archiving.")
     s.active = False
@@ -335,10 +369,12 @@ def archive_student(key: str, user: Actor, db: DB):
 
 
 def minutes(t):
+    """Convert an HH:MM schedule time to minutes after midnight."""
     return 60 * int(t[:2]) + int(t[3:])
 
 
 def quote_for(db, user, selection, preview_child=None):
+    """Validate a selection and return a price snapshot bound to current data."""
     check(user.role == "parent", "Only parents can book classes.", 403)
     s = preview_child or mine(user, row(db, Student, selection.student, True))
     check(s.active, "Profile archived")
@@ -408,10 +444,12 @@ def quote_for(db, user, selection, preview_child=None):
 
 @router.post("/enrolments/quote")
 def quote(data: Selection, user: Parent, db: DB):
+    """Calculate a server-validated quote before the browser submits a booking."""
     return quote_for(db, user, data)
 
 
 def reserve(db, user, data):
+    """Idempotently reserve class seats after rechecking the submitted quote."""
     db.scalar(select(User.id).filter_by(id=user.id).with_for_update())
     existing = db.scalar(
         select(Enrolment).filter_by(owner=user.id, request_key=data.request_key)
@@ -456,12 +494,14 @@ def reserve(db, user, data):
 
 @router.post("/enrolments", status_code=201)
 def enrol(data: Booking, user: Parent, db: DB):
+    """Create a pending-payment enrolment from a validated booking request."""
     e = reserve(db, user, data)
     commit(db)
     return e
 
 
 def lookup(db, user, ref, lock=False):
+    """Find an enrolment by reference while restricting parent access by owner."""
     q = select(Enrolment).filter_by(reference=ref.upper())
     if user.role == "parent":
         q = q.filter_by(owner=user.id)
@@ -472,17 +512,20 @@ def lookup(db, user, ref, lock=False):
 
 @router.get("/enrolments/{ref}")
 def details(ref: str, user: Actor, db: DB):
+    """Return one enrolment after applying the caller's ownership scope."""
     return lookup(db, user, ref)
 
 
 @router.get("/enrolments")
 def enrolments(user: Actor, db: DB):
+    """List a parent's own enrolments or all records for authorized staff."""
     q = select(Enrolment).order_by(Enrolment.created_at.desc())
     return db.scalars(q.filter_by(owner=user.id) if user.role == "parent" else q).all()
 
 
 @router.post("/enrolments/{ref}/complete")
 def complete(ref: str, user: Staff, db: DB):
+    """Mark a paid enrolment complete and notify its owner."""
     e = lookup(db, user, ref, True)
     check(e.status == "CONFIRMED", "Only paid enrolments can be completed.")
     e.status = "COMPLETED"
@@ -494,15 +537,18 @@ def complete(ref: str, user: Staff, db: DB):
 
 @router.get("/users/me")
 def me(user: Actor):
+    """Return the authenticated account's public profile fields."""
     return profile(user)
 
 
 class Role(Input):
+    """Allowed account role values for the super-admin role-change endpoint."""
     role: Literal["admin", "parent"]
 
 
 @router.patch("/users/{key}")
 def role(key: str, data: Role, user: Super, db: DB):
+    """Change an eligible account's role with super-admin authorization."""
     target = row(db, User, key, True)
     check(
         target.role != "super_admin" and not target.email.endswith("@demo.invalid"),
@@ -520,6 +566,7 @@ def role(key: str, data: Role, user: Super, db: DB):
 
 @router.post("/notifications/read")
 def read(db: DB, user: Actor):
+    """Mark the caller's unread notifications as read."""
     for n in db.scalars(select(Notification).filter_by(owner=user.id, read=False)):
         n.read = True
     commit(db)
@@ -527,6 +574,7 @@ def read(db: DB, user: Actor):
 
 
 class Response(Input):
+    """Bounded plain-text message sent as the response to a support ticket."""
     message: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)
     ]
@@ -534,6 +582,7 @@ class Response(Input):
 
 @router.post("/tickets/{key}")
 def respond(key: str, data: Response, db: DB, user: Staff):
+    """Answer a support ticket once and notify the family that opened it."""
     t = row(db, Ticket, key, True)
     check(not t.reply, "Already answered")
     t.reply = data.message
@@ -545,6 +594,7 @@ def respond(key: str, data: Response, db: DB, user: Staff):
 
 @router.get("/admin/dashboard")
 def dashboard(user: Staff, db: DB):
+    """Summarize student, enrolment, and confirmed revenue totals for staff."""
     records = enrolments(user, db)
     return {
         "students": len(students_for(db, user)),
@@ -556,6 +606,7 @@ def dashboard(user: Staff, db: DB):
 
 @router.get("/workspace")
 def workspace(user: Actor, db: DB):
+    """Assemble the caller's portal data with staff-only sections scoped by role."""
     staff = user.role != "parent"
     notes = db.scalars(
         select(Notification)

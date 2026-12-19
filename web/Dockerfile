@@ -1,3 +1,4 @@
+# Build Next.js in a dependency-enabled stage, then copy only standalone runtime output.
 FROM node:24-alpine3.23 AS build
 WORKDIR /app
 COPY package*.json ./
@@ -7,7 +8,7 @@ ARG API_INTERNAL_URL=http://api:8100
 ENV NEXT_TELEMETRY_DISABLED=1 API_INTERNAL_URL=$API_INTERNAL_URL
 RUN npm run build
 
-# Ship the Node executable and traced Next.js files without npm, yarn or their dependencies.
+# The runtime image contains the Node executable and traced Next.js files without package managers.
 FROM alpine:3.23
 RUN apk upgrade --no-cache && apk add --no-cache libstdc++ ca-certificates
 COPY --from=build /usr/local/bin/node /usr/local/bin/node

@@ -30,11 +30,13 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(scope="module", autouse=True)
 def lifetime():
+    """Keep one application lifespan active for each module-level test session."""
     with TestClient(app):
         yield
 
 
 def login(role=None):
+    """Create a test client and sign in as a demo role or a new parent."""
     c = TestClient(app, headers={"x-eduflow": "1"})
     if role:
         r = c.post(A + "auth/demo?role=" + role)
@@ -52,14 +54,17 @@ def login(role=None):
 
 
 def workspace(c):
+    """Load the authenticated caller's workspace fixture data."""
     return c.get(A + "workspace").json()
 
 
 def say(c, q):
+    """Send one message through the signed-in assistant endpoint."""
     return c.post(A + "chat/messages", json={"question": q})
 
 
 def choose(c, slot=None, year=5):
+    """Create a student and return a currently valid single-class quote payload."""
     child = c.post(
         A + "students", json={"name": "Student " + secrets.token_hex(3), "year": year}
     ).json()
@@ -79,12 +84,14 @@ def choose(c, slot=None, year=5):
 
 
 def book(c):
+    """Submit a fresh quote and return the created pending enrolment."""
     data = choose(c)
     response = c.post(A + "enrolments", json=data)
     assert response.status_code == 201, response.text
     return response.json()
 
 
+# Identity and ownership tests cover session rotation, family isolation, and role boundaries.
 def test_auth_rotation():
     assert TestClient(app).post(A + "auth/demo").status_code == 403
     c = login()
@@ -130,6 +137,7 @@ def test_family_isolation_and_roles():
     )
 
 
+# Booking tests cover catalogue eligibility, idempotency, capacity races, and expiry.
 def test_eligibility_and_replay():
     c = login()
     data = choose(c)
@@ -218,6 +226,7 @@ def test_failed_payment_and_expiry():
     assert c.post(A + "payments/" + e["reference"] + "/simulate").status_code == 409
 
 
+# Payment tests use synthetic provider responses and verify callback deduplication.
 def test_signed_checkout_and_duplicate(client_secret="whsec_test", *, monkeypatch):
     c = login()
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", client_secret)
@@ -276,6 +285,7 @@ def test_signed_checkout_and_duplicate(client_secret="whsec_test", *, monkeypatc
     )
 
 
+# Assistant tests exercise confirmation, read-only questions, multilingual behavior, and channels.
 def test_agent_revision_and_cancel():
     c = login()
     assert "year" in say(c, "Register Adam").json()["answer"]
@@ -452,6 +462,7 @@ def test_smtp_link_and_demo_guard(monkeypatch):
     assert c.post(A + "payments/" + e["reference"] + "/simulate").status_code == 403
 
 
+# Knowledge tests cover publication, reindexing, citations, and retrieval relevance.
 def test_knowledge_lifecycle():
     admin = login("admin")
     family = login()
@@ -742,6 +753,7 @@ def test_live_parser_cannot_route_unrelated_question_into_registration(monkeypat
     assert not calls
 
 
+# Integration tests cover notification delivery, Telegram linking, and update retries.
 def test_telegram_notification_window_and_reconnect(monkeypatch):
     from app.auth import User
     from app.models import Notification
@@ -1018,6 +1030,7 @@ def test_refresh_for_missing_account_fails_closed():
     assert cache.get("session:" + sid) is None
 
 
+# Public-chat tests cover guest state, explicit account linking, and draft transfer.
 def test_guest_consultation_and_authenticated_draft_transfer():
     c = TestClient(app, headers={"x-eduflow": "1"})
     other = TestClient(app, headers={"x-eduflow": "1"})
