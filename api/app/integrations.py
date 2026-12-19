@@ -11,10 +11,10 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import assistant, guest, payments
+from . import assistant, conversation, guest, payments
 from .auth import Actor, Register, User, hasher, origin, throttle
 from .db import DB, Session, cache, engine, now
-from .models import Notification
+from .models import Notification, Passage, Source
 from .receipts import render_receipt
 from .tuition import lookup
 
@@ -88,11 +88,82 @@ def unlink(user: Actor, db: DB):
 def send(cid, text, buttons=None):
     body = {"chat_id": cid, "text": text[:4000]}
     if buttons:
-        body["reply_markup"] = {"inline_keyboard": [buttons]}
+        if all(
+            b.get("callback_data", "").startswith(("ask:", "subject:")) for b in buttons
+        ):
+            rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
+        elif any(b.get("callback_data", "").startswith("cite:") for b in buttons):
+            rows = [[button] for button in buttons]
+        else:
+            rows = [buttons]
+        body["reply_markup"] = {"inline_keyboard": rows}
     response = httpx.post(
         f"https://api.telegram.org/bot{token}/sendMessage", json=body, timeout=10
     )
     response.raise_for_status()
+
+
+def browse_buttons(result, cid, user):
+    buttons = []
+    for i, citation in enumerate(result.get("citations", []), 1):
+        key = secrets.token_urlsafe(12)
+        owner = user.id if user else "guest"
+        cache.setex(
+            f"telegram:cite:{cid}:{owner}:{key}", guest.TTL, json.dumps(citation)
+        )
+        buttons.append(
+            {
+                "text": f"📖 [{i}] {citation['title'][:48]}",
+                "callback_data": "cite:" + key,
+            }
+        )
+    for label in result.get("choices", []):
+        choice = conversation.picked(label)
+        if choice:
+            intent, language = choice
+            buttons.append({"text": label, "callback_data": f"ask:{language}:{intent}"})
+        elif re.fullmatch(r"Y[1-6] · .+", label):
+            key = secrets.token_urlsafe(12)
+            cache.setex(f"telegram:subject:{cid}:{key}", guest.TTL, label)
+            buttons.append({"text": label, "callback_data": "subject:" + key})
+    return buttons
+
+
+def show_citation(db, cid, user, key, callback_id):
+    owner = user.id if user else "guest"
+    raw = cache.get(f"telegram:cite:{cid}:{owner}:{key}")
+    text = "This source is no longer available here. Ask the policy question again for a fresh copy."
+    if raw:
+        citation = json.loads(raw)
+        passage = db.scalar(
+            select(Passage.body)
+            .join(Source, Passage.source == Source.id)
+            .where(
+                Source.id == citation["source"],
+                Source.active,
+                Source.scope.in_(("public", "family") if user else ("public",)),
+                Passage.body == citation["text"],
+            )
+        )
+        if passage:
+            text = passage
+    long = len(text.encode("utf-16-le")) > 400
+    if callback_id:
+        try:
+            httpx.post(
+                f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                json={
+                    "callback_query_id": callback_id,
+                    "text": "Opening the full passage below 👇" if long else text,
+                    "show_alert": not long,
+                },
+                timeout=3,
+            ).raise_for_status()
+            if not long:
+                return
+        except httpx.HTTPError:
+            pass
+    send(cid, text)
 
 
 def demo_registration(db, cid, question, message):
@@ -264,7 +335,7 @@ def process(update, db):
     seen = "update:" + str(update["update_id"])
     if not cache.set(seen, "1", ex=86400, nx=True):
         return {"ok": True}
-    if callback.get("id"):
+    if callback.get("id") and not question.startswith("cite:"):
         # Acknowledge the button promptly, before potentially slow checkout work.
         try:
             httpx.post(
@@ -280,6 +351,21 @@ def process(update, db):
         .filter_by(telegram_id=cid, enabled=True, verified=True)
         .with_for_update()
     )
+    if callback and question.startswith("cite:"):
+        try:
+            show_citation(db, cid, user, question[5:], callback.get("id"))
+        except httpx.HTTPError:
+            cache.delete(seen)
+            raise HTTPException(502, "Telegram delivery failed")
+        return {"ok": True}
+    if callback and question.startswith("subject:"):
+        label = cache.get(f"telegram:subject:{cid}:{question[8:]}")
+        question = label or "Browse subjects"
+    if callback and question.startswith("ask:"):
+        parts = question.split(":")
+        if len(parts) != 3 or parts[2] not in conversation.CHOICES.get(parts[1], {}):
+            return {"ok": True}
+        question = conversation.CHOICES[parts[1]][parts[2]]
     reply = (
         "Ask about tuition fees, schedules or policies. Type /register to get started."
     )
@@ -398,13 +484,8 @@ def process(update, db):
                 response.raise_for_status()
                 return {"ok": True}
             result = assistant.respond(db, user, question, "telegram")
-            reply = (
-                result["answer"]
-                + "\n"
-                + "\n".join(
-                    f"[{i}] {c['title']}" for i, c in enumerate(result["citations"], 1)
-                )
-            )
+            reply = result["answer"]
+            buttons = browse_buttons(result, cid, user)
             if result["mode"] == "status":
                 reply += (
                     "\nFor a paid booking, type /receipt followed by its EF reference."
@@ -449,7 +530,7 @@ def process(update, db):
                 if os.getenv("DEMO_MODE") == "true" and question.lower() != "/website":
                     reply += "\nType /register to create a demo parent account directly here, one question at a time."
                 reply += "\nAlternatively, use the secure form to create or sign in to an account and link this chat."
-            if result.get("registration") or question.lower() in ("/start", "/help"):
+            if result.get("registration") or question.lower() == "/help":
                 buttons = guest_buttons(cid)
                 if not origin.startswith("https://"):
                     reply += (
@@ -457,10 +538,8 @@ def process(update, db):
                         + buttons[0]["url"]
                     )
                     buttons = []
-            if result.get("citations"):
-                reply += "\n" + "\n".join(
-                    f"[{i}] {c['title']}" for i, c in enumerate(result["citations"], 1)
-                )
+            if not buttons and not result.get("registration"):
+                buttons = browse_buttons(result, cid, None)
         except HTTPException as exc:
             reply = str(exc.detail)
     try:

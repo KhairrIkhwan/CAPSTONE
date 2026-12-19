@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Send, Sparkles } from "lucide-react";
 import { api, Config, User } from "@/lib/data";
 import { Login } from "./account";
 import { Button } from "./ui/button";
 
-type Message = { question: string; answer: string; registration?: boolean; citations: {title: string; text: string}[] };
+type Message = { question: string; answer: string; registration?: boolean; choices?: string[]; citations: {title: string; text: string}[] };
 
 export default function Guest({config, complete, initialForm}: {
   config: Config; complete: (u: User) => void; initialForm?: "register" | "login";
@@ -16,6 +16,12 @@ export default function Guest({config, complete, initialForm}: {
   const [error, setError] = useState("");
   const [step, setStep] = useState<"" | "name" | "email" | "password" | "verify">("");
   const [details, setDetails] = useState({name: "", email: ""});
+
+  const transcript = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const panel = transcript.current;
+    if (panel) panel.scrollTop = panel.scrollHeight;
+  }, [items, busy, error]);
 
   function beginRegistration() {
     setForm("");
@@ -94,7 +100,7 @@ export default function Guest({config, complete, initialForm}: {
       const answer = await api("guest/chat", {question: q});
       setItems(old => [...old, {question: q, ...answer}]);
       setQuestion("");
-      if (answer.registration && /\b(register|sign up|daftar|enrol|basic|plus|complete)\b/i.test(q) && !/\b(password|kata laluan)\b/i.test(q)) {
+      if (answer.registration && /\b(register|sign up|daftar|enrol)\b/i.test(q) && !/\b(password|kata laluan)\b/i.test(q)) {
         beginRegistration();
       }
     } catch(e) {
@@ -112,18 +118,21 @@ export default function Guest({config, complete, initialForm}: {
       </header>
       <div className={form ? "grid lg:grid-cols-[1fr_380px] gap-5" : ""}>
         <section className="card flex flex-col min-h-[560px]">
-          <div className="row border-b px-5 py-4"><span className="flex items-center gap-2 font-semibold"><Sparkles size={20}/> Guest tuition assistant</span><span>English / Bahasa Melayu</span></div>
-          <div className="p-5 flex-1 overflow-auto max-h-[60vh]" aria-live="polite">
+          <div className="row border-b px-5 py-4"><span className="flex items-center gap-2 font-semibold"><Sparkles size={20}/> Guest tuition assistant</span><span>Multilingual</span></div>
+          <div ref={transcript} className="p-5 flex-1 overflow-auto max-h-[60vh]" aria-live="polite">
             {!items.length && <>
-              <h2 className="text-xl font-semibold">How can I help you today?</h2>
-              <p className="my-3">Ask about prices, subjects, schedules and policies. No account required. Please do not share passwords or personal student details.</p>
+              <h2 className="text-xl font-semibold">Hi! I’m EduFlow’s AI tuition assistant.</h2>
+              <p className="my-3">What would you like to explore about our classes, fees or tuition policies? No account required. Please do not share passwords or personal student details.</p>
               <div className="grid sm:grid-cols-2 gap-2">
                 {["Show monthly plans and fees", "List classes for Year 5", "What is the refund policy?", "Recommend a plan for Mathematics and English"].map(q => <Button key={q} variant="outline" className="h-auto whitespace-normal" disabled={busy} onClick={() => send(q)}>{q}</Button>)}
               </div>
             </>}
             {items.map((item,i) => <div key={i} className="exchange">
               <div>{item.question}</div><p className="whitespace-pre-wrap">{item.answer}</p>
-              {item.citations.map((c,j) => <details key={j}><summary>{c.title}</summary><p>{c.text}</p></details>)}
+              {item.citations.map((c,j) => <details key={j}><summary className="cursor-pointer">[{j + 1}] {c.title}</summary><p>{c.text}</p></details>)}
+              {i === items.length - 1 && !step && !!item.choices?.length && <div className="flex flex-wrap gap-2 mt-3">
+                {item.choices.map(label => <Button key={label} size="sm" variant="outline" disabled={busy} onClick={() => send(label)}>{label}</Button>)}
+              </div>}
               {item.registration && !step && <div className="flex flex-wrap gap-2 mt-2">
                 <Button onClick={beginRegistration}>Register here</Button>
                 <Button variant="outline" onClick={() => {cancelRegistration(); setForm("login");}}>I already have an account</Button>

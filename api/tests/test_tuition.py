@@ -512,18 +512,18 @@ def test_expired_and_malformed_confirmation(monkeypatch):
 
 
 def test_provider_timeout(monkeypatch):
-    from app import assistant, retrieval
+    from app import conversation, retrieval
 
     def timeout(*args, **kwargs):
         raise TimeoutError("private provider error")
 
     c = login()
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setattr(assistant, "ChatOpenAI", timeout)
+    monkeypatch.setattr(conversation, "ChatOpenAI", timeout)
     monkeypatch.setattr(retrieval, "ChatOpenAI", timeout)
     monkeypatch.setattr(retrieval, "provider", "OpenAI")
     response = say(c, "What is the refund policy?")
-    assert response.status_code == 502
+    assert response.is_success and response.json()["citations"]
     assert "private provider error" not in response.text
     assert say(c, "Daftar Adib, Darjah 4, Sains, Basic").json()["confirm"]
     assert not workspace(c)["enrolments"]
@@ -731,7 +731,9 @@ def test_live_parser_cannot_route_unrelated_question_into_registration(monkeypat
         raise AssertionError("Read-only questions must not invoke field extraction")
 
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setattr(assistant, "ChatOpenAI", provider)
+    from app import conversation
+
+    monkeypatch.setattr(conversation, "ChatOpenAI", provider)
     draft = {"missing": "name"}
     route, _ = assistant.extract("What is the capital city of Japan?", data, draft)
     assert route == "policy"
@@ -1189,6 +1191,13 @@ def test_telegram_guest_to_paid_enrolment_and_receipt(monkeypatch):
         with Session(engine) as db:
             assert integrations.process(update, db)["ok"]
 
+    message("/start", -2)
+    assert (
+        "AI tuition assistant" in sent[-1][0]
+        and sent[-1][1][0]["callback_data"] == "ask:en:subjects"
+    )
+    message("salam", -1)
+    assert "Hai" in sent[-1][0]
     message("List classes for Year 6, Mandarin", 0)
     assert "Y6" in sent[-1][0]
     message("Basic", 1)
@@ -1202,6 +1211,8 @@ def test_telegram_guest_to_paid_enrolment_and_receipt(monkeypatch):
     assert not workspace(c)["students"]
     assert c.post(A + "telegram/guest-link", json={"code": code}).is_success
     message(sent[-1][1][0]["callback_data"], 2, True)
+    message("thank you", 40)
+    assert "welcome" in sent[-1][0]
     message("/resume", 3)
     assert "name" in sent[-1][0].lower()
     message("GuestChild", 4)
@@ -1300,3 +1311,188 @@ def test_telegram_conversational_demo_registration(monkeypatch):
         A + "auth/login", json={"email": email, "password": password}
     ).is_success
     assert not workspace(c)["students"]
+
+
+@pytest.mark.parametrize("signed_in", [False, True])
+def test_consultation_social_turns_and_context(signed_in, monkeypatch):
+    from app import conversation
+
+    c = login() if signed_in else TestClient(app, headers={"x-eduflow": "1"})
+    path = A + ("chat/messages" if signed_in else "guest/chat")
+
+    def ask(q):
+        response = c.post(path, json={"question": q})
+        assert response.is_success, response.text
+        return response.json()
+
+    def offline(*args, **kwargs):
+        raise TimeoutError()
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(conversation, "model", offline)
+    for q, expected in (
+        ("hello", "AI"),
+        ("hi", "again"),
+        ("👋🏽", "Still here"),
+        ("salam", "Hai"),
+        ("terima kasih", "Sama-sama"),
+        ("bye", "Bye"),
+    ):
+        result = ask(q)
+        assert expected in result["answer"]
+        assert not result.get("registration") and not result["citations"]
+    assert "Mathematics" in ask("I'm browsing tuition options")["answer"]
+    assert "Year 4" in ask("4")["answer"]
+    assert "Y4" in ask("Mathematics")["answer"]
+    followup = ask("Who is the tutor?")
+    assert "Y4" in followup["answer"] and "Y5" not in followup["answer"]
+    assert "RM 120" in ask("How much per month?")["answer"]
+    if signed_in:
+        assert not workspace(c)["students"]
+
+
+@pytest.mark.parametrize(
+    "q,lang",
+    [
+        ("Hang ada kelas matematik darjah empat dak?", "ms"),
+        ("Kamek mok tau kelas math tahun empat bila?", "ms"),
+        ("Bah, tahun empat punya math bila ni?", "ms"),
+        ("四年级数学课几点？", "zh"),
+        ("நான்காம் வகுப்பு கணித வகுப்பு எப்போது?", "ta"),
+        ("Kelas matematika kelas empat jam berapa ya?", "id"),
+    ],
+)
+def test_multilingual_catalogue_uses_validated_read_route(q, lang, monkeypatch):
+    from app import conversation
+
+    class Provider:
+        def with_structured_output(self, schema):
+            assert schema == conversation.Interpretation
+            return self
+
+        def invoke(self, messages):
+            payload = json.loads(messages[-1][1])
+            if "question" in payload:
+                assert payload["question"] == q
+                return conversation.Interpretation(
+                    intent="catalogue", language=lang, query="Year 4 Mathematics"
+                )
+            assert payload["language"] == lang
+            return SimpleNamespace(content=q + "\n" + payload["text"])
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(conversation, "model", Provider)
+    c = TestClient(app, headers={"x-eduflow": "1"})
+    result = c.post(A + "guest/chat", json={"question": q}).json()
+    assert result["mode"] == "catalogue"
+    assert "Y4" in result["answer"] and "Y5" not in result["answer"]
+    if lang != "ms":
+        assert q in result["answer"]
+    assert not result.get("registration")
+
+
+def test_credentials_never_enter_consultation_or_history(monkeypatch):
+    from app import conversation
+
+    def unexpected(*args):
+        pytest.fail("Credential reached interpretation")
+
+    monkeypatch.setattr(conversation, "interpret", unexpected)
+    c = login()
+    for path in ("guest/chat", "chat/messages"):
+        response = c.post(A + path, json={"question": "password: private-fixture"})
+        assert response.is_success and "private-fixture" not in response.text
+    assert not c.get(A + "chat/conversations").json()["messages"]
+
+
+def test_telegram_policy_popup_and_browse_buttons(monkeypatch):
+    sent, alerts = [], []
+    monkeypatch.setattr(
+        integrations,
+        "send",
+        lambda cid, text, buttons=None: sent.append((text, buttons)),
+    )
+
+    def post(url, json, timeout):
+        assert url.endswith("/answerCallbackQuery")
+        alerts.append(json)
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(integrations.httpx, "post", post)
+    cid = secrets.randbelow(10**11)
+
+    def deliver(question, callback=False, chat_id=cid):
+        message = {"chat": {"id": chat_id, "type": "private"}, "text": question}
+        update = {"update_id": secrets.randbits(60)}
+        if callback:
+            update["callback_query"] = {
+                "message": message,
+                "from": {"id": chat_id},
+                "id": "tap",
+                "data": question,
+            }
+        else:
+            update["message"] = message
+        with Session(engine) as db:
+            integrations.process(update, db)
+
+    deliver("/start")
+    deliver(sent[-1][1][0]["callback_data"], True)
+    year = next(b for b in sent[-1][1] if b["text"] == "Browse Year 5")
+    deliver(year["callback_data"], True)
+    assert "Year 5" in sent[-1][0] and "Mathematics" in sent[-1][0]
+    subject = next(b for b in sent[-1][1] if b["text"] == "Y5 · Mathematics")
+    deliver(subject["callback_data"], True)
+    assert "Mathematics" in sent[-1][0] and "seats" in sent[-1][0]
+    deliver("What is your refund policy?")
+    button = sent[-1][1][0]
+    assert button["callback_data"].startswith("cite:")
+    deliver(button["callback_data"], True)
+    assert alerts[-1]["show_alert"] and "seven days" in alerts[-1]["text"]
+    deliver(button["callback_data"], True, cid + 1)
+    assert "no longer available" in alerts[-1]["text"]
+
+    # A longer, still-published excerpt opens in the chat. Withdrawing its
+    # source immediately invalidates the same button, even within its TTL.
+    key = button["callback_data"].split(":")[1]
+    citation = json.loads(integrations.cache.get(f"telegram:cite:{cid}:guest:{key}"))
+    with Session(engine) as db:
+        passage = db.scalar(
+            integrations.select(integrations.Passage).filter_by(
+                source=citation["source"], body=citation["text"]
+            )
+        )
+        passage.body = citation["text"] * 4
+        citation["text"] = passage.body
+        long_button = integrations.browse_buttons(
+            {"citations": [citation]}, str(cid), None
+        )[0]
+        long_key = long_button["callback_data"].split(":")[1]
+        integrations.show_citation(db, str(cid), None, long_key, "long")
+        assert not alerts[-1]["show_alert"] and sent[-1][0] == citation["text"]
+        db.get(integrations.Source, citation["source"]).scope = "family"
+        integrations.show_citation(db, str(cid), None, long_key, "withdrawn")
+        assert "no longer available" in alerts[-1]["text"]
+
+
+def test_public_survey_answers_actual_questions():
+    c = TestClient(app, headers={"x-eduflow": "1"})
+
+    def ask(q):
+        response = c.post(A + "guest/chat", json={"question": q})
+        assert response.is_success, response.text
+        return response.json()
+
+    assert (
+        "primary classes"
+        in ask("Do you offer tuition for primary school students?")["answer"]
+    )
+    assert "secondary classes listed" in ask("How about secondary school?")["answer"]
+    ask("List classes for Year 5 Mathematics")
+    tutors = ask("Who are the tutors?")["answer"]
+    assert "teaches" in tutors and "Y5" in tutors and "seats" not in tutors
+    ask("Basic")
+    comparison = ask("What is the difference between Basic, Plus and Complete?")[
+        "answer"
+    ]
+    assert all(name in comparison for name in ["Basic", "Plus", "Complete"])

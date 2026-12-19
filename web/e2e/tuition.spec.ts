@@ -215,3 +215,35 @@ test("Telegram registration does not silently link an existing demo account", as
   await page.getByRole("button", {name: "Use another account"}).click();
   await expect(page.getByRole("heading", {name: "Create parent account"})).toBeVisible();
 });
+
+test("guest can choose a plan and keep browsing", async ({page}) => {
+  await page.goto("/chat");
+  const input = page.getByRole("textbox", {name: "Guest message", exact: true});
+  const send = page.getByRole("button", {name: "Send guest message"});
+  for (const [question, expected] of [
+    ["salam", "pembantu AI"],
+    ["Show monthly plans", "Basic"],
+    ["Basic", "RM 120"],
+    ["thanks", "welcome"],
+  ]) {
+    await input.fill(question);
+    await send.click();
+    await expect(page.locator(".exchange").last()).toContainText(expected);
+  }
+  await expect(page.getByLabel("Full name", {exact: true})).toHaveCount(0);
+});
+
+test("guest explores Year 5 and compares plans with quick replies", async ({page}) => {
+  await page.goto("/chat");
+  await page.getByLabel("Guest message", {exact: true}).fill("hi");
+  await page.getByRole("button", {name: "Send guest message"}).click();
+  await page.getByRole("button", {name: "Browse subjects"}).click();
+  await page.getByRole("button", {name: "Browse Year 5"}).click();
+  await expect(page.locator(".exchange").last()).toContainText("Year 5");
+  await page.getByRole("button", {name: "Y5 · Mathematics"}).click();
+  await page.getByRole("button", {name: "Meet the tutors"}).click();
+  await expect(page.locator(".exchange").last()).toContainText("teaches");
+  await page.getByRole("button", {name: "Compare plans"}).click();
+  const reply = page.locator(".exchange").last();
+  for (const plan of ["Basic", "Plus", "Complete"]) await expect(reply).toContainText(plan);
+});

@@ -1,19 +1,17 @@
 """One persisted tuition assistant for web and Telegram. Only explicit commands mutate bookings."""
 
-import os
 import re
 import secrets
 import time
 from decimal import Decimal
-from typing import Literal, TypedDict
+from typing import TypedDict
 
 from fastapi import APIRouter, HTTPException
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from . import retrieval
+from . import conversation, retrieval
 from .auth import Actor, User, throttle
 from .db import DB, now
 from .models import Conversation, Student, Ticket, Turn
@@ -40,16 +38,6 @@ class Message(BaseModel):
     question: str = Field(min_length=1, max_length=1600)
 
 
-class Fields(BaseModel):
-    intent: Literal[
-        "register", "catalogue", "plans", "status", "profiles", "support", "policy"
-    ]
-    name: str
-    year: int
-    subjects: list[str]
-    plan: str
-
-
 class Context(TypedDict, total=False):
     user: User
     db: object
@@ -60,6 +48,7 @@ class Context(TypedDict, total=False):
     route: str
     ms: bool
     fields: dict
+    language: str
     result: dict
 
 
@@ -71,7 +60,7 @@ def includes(q, word):
     return bool(re.search(r"(?<!\w)" + re.escape(word.lower()) + r"(?!\w)", q))
 
 
-def extract(q, data, draft, use_model=True):
+def extract(q, data, draft):
     lower = q.lower().strip()
     aliases = {
         "mathematics": ["maths", "math"],
@@ -230,55 +219,6 @@ def extract(q, data, draft, use_model=True):
         route = "catalogue"
     else:
         route = "policy"
-    if use_model and route == "register" and os.getenv("OPENAI_API_KEY"):
-        try:
-            parser = ChatOpenAI(
-                model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
-                timeout=12,
-                max_retries=0,
-            ).with_structured_output(Fields)
-            f = parser.invoke(
-                [
-                    (
-                        "system",
-                        "Extract English or Malay tuition requests. Only copy explicit values from the message. Use empty strings, empty list and 0 when missing. Policy for unknown. Never approve or confirm an action.",
-                    ),
-                    ("human", q),
-                ]
-            )
-            if (
-                f.name
-                and f.name.lower() in lower
-                and not name
-                and not draft.get("name")
-                and not (year or subjects or plan)
-            ):
-                name = f.name
-            if f.plan and not plan:
-                plan = next(
-                    (
-                        p["id"]
-                        for p in data["plans"]
-                        if p["name"].casefold() == f.plan.casefold()
-                        and includes(lower, p["name"])
-                    ),
-                    None,
-                )
-            if f.subjects and not subjects:
-                subjects = [
-                    s["id"]
-                    for s in data["subjects"]
-                    if any(
-                        t.casefold() in (s["name"].casefold(), s["malay"].casefold())
-                        and includes(lower, t)
-                        for t in f.subjects
-                    )
-                ]
-            if not year and 1 <= f.year <= 6 and str(f.year) in lower:
-                year = re.search(r"([1-6])", str(f.year))
-        except Exception:
-            # Offline bilingual parsing remains available on provider timeouts.
-            pass
     return route, {
         k: v
         for k, v in dict(
@@ -288,6 +228,160 @@ def extract(q, data, draft, use_model=True):
     }
 
 
+def consultation(q, data, preferences, booking=None, guest=False):
+    """Interpret browsing turns without giving the model a write-capable route."""
+    lower = q.casefold()
+    lang = retrieval.language(q) or preferences.get("language", "en")
+    if lower.strip(".!? ") in {
+        "salam",
+        "assalamualaikum",
+        "hai",
+        "terima kasih",
+        "baik",
+        "jumpa lagi",
+        "apa khabar",
+    }:
+        lang = "ms"
+    subject_choice = re.fullmatch(r"Y([1-6]) · (.+)", q)
+    if subject_choice:
+        subject = next(
+            (
+                s
+                for s in data["subjects"]
+                if subject_choice[2] in (s["name"], s["malay"])
+            ),
+            None,
+        )
+        if subject:
+            return (
+                "catalogue",
+                {"year": int(subject_choice[1]), "subjects": [subject["id"]]},
+                preferences.get("language", lang),
+                q,
+            )
+        return "clarify", {}, lang, q
+    choice = conversation.picked(q)
+    if choice:
+        action, locale = choice
+        if action.startswith("year"):
+            return "subjects", {"year": int(action[-1])}, locale, q
+        return action, {}, locale, q
+    intent = conversation.social(q)
+    if intent and re.fullmatch(
+        r"(?:hello+|hi+|hey+|thank(?:s| you)|bye|goodbye|how are you)[.!? ]*", lower
+    ):
+        lang = "en"
+    fields = {}
+    query = q
+    if not booking and lower in ("1", "2", "3", "4", "5", "6"):
+        if preferences.get("topic") in (
+            "primary",
+            "overview",
+            "subjects",
+        ) and not preferences.get("year"):
+            return "subjects", {"year": int(lower)}, lang, q
+        if preferences.get("topic") == "recommend" and not preferences.get("subjects"):
+            return "recommend", {}, lang, f"{lower} subjects"
+    if not intent:
+        intent, fields = extract(q, data, booking or {})
+        explicit = re.search(
+            r"\b(register|enrol[l]?|daftar(?:kan)?|sign up|book)\b", lower
+        )
+        if (
+            guest
+            and preferences
+            and any(lower == p["name"].casefold() for p in data["plans"])
+        ):
+            intent = "register"
+        browsing_only = re.search(
+            r"\b(just (?:looking|browsing)|not (?:ready to )?(?:register|book|enrol)|belum (?:nak |mahu )?daftar|survey dulu)\b",
+            lower,
+        )
+        if browsing_only:
+            intent = "overview"
+        if intent in ("profiles", "status") or (
+            intent == "register"
+            and (booking or explicit or guest and fields.get("plan"))
+        ):
+            return intent, fields, lang, query
+        if re.search(
+            r"\b(compare|versus|vs|difference|differences|beza|bezanya|bandingkan)\b",
+            lower,
+        ) and (fields.get("plan") or re.search(r"\b(plans?|packages?|pakej)\b", lower)):
+            fields.pop("plan", None)
+            return "compare", fields, lang, q
+        if re.search(
+            r"\b(who (?:teaches|are the tutors)|tutors?|teachers?|cikgu|pengajar)\b",
+            lower,
+        ) and not retrieval.topics(q):
+            return "tutors", fields, lang, q
+        if (
+            not retrieval.topics(q)
+            and intent == "policy"
+            and re.search(
+                r"\b(secondary school|secondary|sekolah menengah|primary school|primary|sekolah rendah)\b",
+                lower,
+            )
+        ):
+            level = (
+                "secondary" if re.search(r"secondary|menengah", lower) else "primary"
+            )
+            return level, fields, lang, q
+        if re.search(r"\b(how much|berapa harga|berapa sebulan|monthly cost)\b", lower):
+            intent = (
+                "recommend"
+                if preferences.get("subjects") and not preferences.get("plan")
+                else "plans"
+            )
+        elif re.search(
+            r"\b(what time|what day|when are|pukul berapa|hari apa|tutors?|teachers?)\b",
+            lower,
+        ):
+            intent = "catalogue"
+        elif (
+            re.search(r"\b(what|which|apa|senarai|list|offer)\b", lower)
+            and re.search(r"\b(subjects?|subjek|mata pelajaran)\b", lower)
+            and not fields.get("subjects")
+            and intent == "catalogue"
+        ):
+            intent = "subjects"
+        elif intent == "register" or intent == "policy" and fields.get("year"):
+            intent = "catalogue"
+        elif (
+            intent == "policy"
+            and re.search(r"\b(tuition|tuisyen|survey|browsing)\b", lower)
+            and not retrieval.topics(q)
+        ):
+            intent = "overview"
+        # Common catalogue shortcuts already have an unambiguous local answer.
+        if lower in {
+            "show monthly plans and fees",
+            "what time?",
+            "how much per month?",
+            "what is the refund policy?",
+            "apakah polisi bayaran balik yuran?",
+        }:
+            return intent, fields, lang, query
+        interpreted = conversation.interpret(q, preferences, data)
+        if interpreted:
+            intent, lang, query = (
+                interpreted.intent,
+                interpreted.language,
+                interpreted.query,
+            )
+            if lang.lower().split("-")[0] in ("ms", "en"):
+                lang = lang.lower().split("-")[0]
+            _, normalized = extract(query, data, {})
+            fields = {**normalized, **fields}
+            if intent == "compare":
+                fields.pop("plan", None)
+    return intent, fields, lang, query
+
+
+def preferences_from(state):
+    return {k: state[k] for k in ("year", "subjects", "plan") if k in state}
+
+
 def route(ctx):
     q = ctx["q"]
     lower = q.lower()
@@ -295,6 +389,8 @@ def route(ctx):
     language = retrieval.language(q)
     ms = language == "ms" if language else draft.get("ms", False)
     data = catalogue(ctx["db"])
+    draft = dict(draft)
+    browsing = draft.pop("consultation", {})
     fields = {}
     if re.fullmatch(r"/confirm [A-Za-z0-9_-]{16,64}", q):
         action = "confirm"
@@ -315,10 +411,11 @@ def route(ctx):
         if draft.get("code"):
             action = "resume"
         else:
-            action = "register" if draft else "help"
+            draft = draft or preferences_from(browsing)
+            action = "register" if draft else "welcome"
     elif lower in ["/cancel", "cancel", "batal", "batalkan"]:
         action = "cancel"
-    elif lower in ["/start", "/help", "help", "bantuan"]:
+    elif lower in ["/help", "help", "bantuan"]:
         action = "help"
     elif lower.startswith(
         ("/support", "human agent", "hubungi admin", "talk to admin")
@@ -330,7 +427,35 @@ def route(ctx):
     ):
         action = "help"
     else:
-        action, fields = extract(q, data, draft)
+        preferences = {**preferences_from(draft), **browsing}
+        action, fields, language, query = consultation(q, data, preferences, draft)
+        if action not in ("register", "profiles", "status"):
+            preferences.update(preferences_from(fields))
+            preferences["language"] = language
+            if action == "welcome":
+                preferences["greetings"] = preferences.get("greetings", 0) + 1
+            if action in (
+                "overview",
+                "primary",
+                "subjects",
+                "recommend",
+                "plans",
+                "catalogue",
+                "policy",
+            ):
+                preferences["topic"] = action
+            ctx["chat"].state = {**draft, "consultation": preferences}
+            return dict(
+                route=action,
+                ms=language == "ms",
+                fields=preferences,
+                state=preferences,
+                data=data,
+                q=query,
+                language=language,
+            )
+        if action == "register" and not draft:
+            draft = preferences_from(browsing)
     return {
         "route": action,
         "ms": ms,
@@ -401,7 +526,7 @@ def recommendation(ctx):
     plan = options[0]
     details = f"{plan['name']} · RM {plan['price']}"
     alternatives = ", ".join(f"{p['name']} (RM {p['price']})" for p in options[1:])
-    en = f"I recommend {details} per month. It covers up to {plan['limit']} subjects and is the lowest-priced matching plan for {count} subject(s)."
+    en = f"For your selection, I’d start with {details} a month. It’s the lowest-priced fit and covers up to {plan['limit']} subjects."
     ms = f"Saya cadangkan {details} sebulan. Pakej ini meliputi sehingga {plan['limit']} subjek dan merupakan pakej layak paling murah untuk {count} subjek."
     if alternatives:
         en += "\nOther eligible plans: " + alternatives + "."
@@ -423,20 +548,78 @@ def recommendation(ctx):
         if unavailable:
             en += "\nNo available class for: " + ", ".join(unavailable) + "."
             ms += "\nTiada kelas tersedia untuk: " + ", ".join(unavailable) + "."
-    en += "\nThis recommendation does not create a booking. "
-    ms += "\nCadangan ini tidak membuat tempahan. "
-    if draft:
-        en += "Use /resume to continue your draft."
-        ms += "Guna /resume untuk sambung draf."
-    else:
-        en += "Tell me if you want to register."
-        ms += "Beritahu saya jika mahu daftar."
     return reply(ctx, en, ms)
 
 
 def read(ctx):
     db, user, chat, data = ctx["db"], ctx["user"], ctx["chat"], ctx["data"]
     action = ctx["route"]
+    if action in ("primary", "secondary"):
+        years = sorted({c["year"] for c in data["classes"]})
+        if not years:
+            return reply(
+                ctx,
+                "There are no classes listed at the moment.",
+                "Buat masa ini belum ada kelas disenaraikan.",
+            )
+        label = ", ".join(map(str, years))
+        if action == "secondary":
+            return reply(
+                ctx,
+                f"I can see primary classes for Years {label}. There aren’t any secondary classes listed right now.",
+                f"Yang tersenarai sekarang ialah kelas sekolah rendah untuk Darjah {label}. Belum ada kelas sekolah menengah dalam jadual.",
+            )
+        return reply(
+            ctx,
+            f"Yes! We have primary classes for Years {label}. Which year would you like to look at?",
+            f"Ada! Kelas sekolah rendah yang tersenarai ialah Darjah {label}. Nak tengok kelas darjah berapa?",
+            year_choices=years,
+        )
+    if action in ("overview", "subjects"):
+        year = ctx["fields"].get("year")
+        offered = {c["subject"] for c in data["classes"] if c["year"] == year}
+        subjects = ", ".join(
+            s["malay" if ctx["ms"] else "name"]
+            for s in data["subjects"]
+            if not year or s["id"] in offered
+        )
+        if not subjects:
+            return reply(
+                ctx,
+                "There are no subjects listed at the moment.",
+                "Belum ada subjek disenaraikan buat masa ini.",
+            )
+        if year:
+            return reply(
+                ctx,
+                f"For Year {year}, you can explore {subjects}. Which subject interests you?",
+                f"Untuk Darjah {year}, ada {subjects}. Berminat dengan subjek mana?",
+                subject_choices=[
+                    f"Y{year} · " + s["malay" if ctx["ms"] else "name"]
+                    for s in data["subjects"]
+                    if s["id"] in offered
+                ][:8],
+            )
+        return reply(
+            ctx,
+            f"You can explore {subjects}. Which school year are you looking for?",
+            f"Antara subjek yang ditawarkan ialah {subjects}. Nak tengok kelas untuk darjah berapa?",
+            year_choices=sorted({c["year"] for c in data["classes"]}),
+        )
+    if action == "welcome" and ctx["state"].get("greetings", 0) > 1:
+        if ctx["state"]["greetings"] % 2 == 0:
+            return reply(
+                ctx,
+                "Hey again 👋 Shall we look at subjects or compare the monthly plans?",
+                "Hai lagi 👋 Nak tengok subjek dulu atau bandingkan pakej bulanan?",
+            )
+        return reply(
+            ctx,
+            "Still here 😊 Which class can I help you find?",
+            "Saya ada di sini 😊 Nak saya carikan kelas apa?",
+        )
+    if action in conversation.SOCIAL:
+        return reply(ctx, *conversation.SOCIAL[action])
     if action == "recommend":
         return recommendation(ctx)
     if action == "resume":
@@ -477,27 +660,55 @@ def read(ctx):
         return reply(
             ctx, result or "No children registered.", result or "Tiada profil anak."
         )
-    if action == "plans":
+    if action in ("plans", "compare"):
         text = "\n".join(
             f"{p['name']} · RM {p['price']} · {p['limit']} "
             + choose(ctx, "subjects", "subjek")
             for p in data["plans"]
-        )
-        return reply(ctx, "Monthly plans\n" + text, "Pakej bulanan\n" + text)
-    if action == "catalogue":
-        names = {s["id"]: s["malay" if ctx["ms"] else "name"] for s in data["subjects"]}
-        fields = ctx["fields"]
-        text = "\n".join(
-            f"{names[c['subject']]} · Y{c['year']} · {DAYS[c['day']]} {c['start']} · {c['available']} "
-            + choose(ctx, "seats", "tempat")
-            for c in data["classes"]
-            if (not fields.get("year") or fields["year"] == c["year"])
-            and (not fields.get("subjects") or c["subject"] in fields["subjects"])
+            if action == "compare"
+            or not ctx["fields"].get("plan")
+            or p["id"] == ctx["fields"]["plan"]
         )
         return reply(
             ctx,
-            text[:3500] or "No matching classes.",
-            text[:3500] or "Tiada kelas sepadan.",
+            "Here’s how the monthly plans stack up 👇\n" + text,
+            "Jom tengok beza yuran dan bilangan subjek setiap bulan 👇\n" + text,
+        )
+    if action in ("catalogue", "tutors"):
+        names = {s["id"]: s["malay" if ctx["ms"] else "name"] for s in data["subjects"]}
+        fields = ctx["fields"]
+        rows = []
+        for c in data["classes"]:
+            if fields.get("year") and fields["year"] != c["year"]:
+                continue
+            if fields.get("subjects") and c["subject"] not in fields["subjects"]:
+                continue
+            subject = f"{names[c['subject']]} (Y{c['year']})"
+            if action == "tutors":
+                line = f"{subject} · {c['tutor']}"
+            else:
+                line = (
+                    f"{subject} · {DAYS[c['day']]} {c['start']} · {c['available']} "
+                    + choose(ctx, "seats", "tempat")
+                )
+            rows.append(line)
+        if not rows:
+            return reply(
+                ctx,
+                "I couldn’t find a class for that selection. Which other subject shall we check?",
+                "Belum jumpa kelas yang sepadan. Nak semak subjek lain?",
+            )
+        lines = "\n".join(dict.fromkeys(rows))
+        if action == "tutors":
+            return reply(
+                ctx,
+                "Here’s who teaches those classes 👇\n" + lines[:3400],
+                "Ini cikgu yang mengajar kelas tersebut 👇\n" + lines[:3400],
+            )
+        return reply(
+            ctx,
+            "Here are the class times I found 👇\n" + lines[:3400],
+            "Ini jadual kelas yang saya jumpa 👇\n" + lines[:3400],
         )
     if action == "status":
         rows = enrolments(user, db)
@@ -526,13 +737,6 @@ def policy(ctx):
     result = retrieval.agent.invoke(
         {"db": ctx["db"], "chat": ctx["chat"], "question": ctx["q"]}
     )
-    if not result["citations"]:
-        en = "I couldn’t verify that. Send /support followed by your question for staff help."
-        ms = "Maklumat tidak ditemui. Hantar /support diikuti soalan untuk bantuan."
-        if ctx["state"]:
-            en += " Your draft is saved; use /resume to continue."
-            ms += " Draf disimpan; guna /resume untuk sambung."
-        return reply(ctx, en, ms)
     return {
         "result": {
             k: result[k]
@@ -749,6 +953,12 @@ def current_chat(db, user):
 def respond(db, user, q, channel="web"):
     throttle("chat:" + user.id, 40)
     check(q.strip() and len(q) <= 1600, "Message must contain 1–1600 characters.", 422)
+    if conversation.sensitive(q):
+        return {
+            **conversation.protected(),
+            "question": "[private]",
+            "id": secrets.token_hex(16),
+        }
     begin = time.perf_counter()
     db.scalar(select(User.id).filter_by(id=user.id).with_for_update())
     chat = current_chat(db, user)
@@ -756,9 +966,10 @@ def respond(db, user, q, channel="web"):
         chat = Conversation(owner=user.id, title="Family tuition", state={})
         db.add(chat)
         db.flush()
-    result = agent.invoke(
+    outcome = agent.invoke(
         {"user": user, "db": db, "q": q.strip(), "chat": chat}, {"recursion_limit": 6}
-    )["result"]
+    )
+    result = conversation.localize(outcome["result"], outcome.get("language"))
     turn = Turn(
         conversation=chat.id,
         channel=channel,

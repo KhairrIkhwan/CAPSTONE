@@ -23,6 +23,7 @@ export default function Assistant({
   pay: (s: string) => void;
   pending: string[];
 }) {
+  const [followups, setFollowups] = useState<string[]>([]);
   const [items, setItems] = useState<Message[]>([]),
     [q, setQ] = useState(""),
     [busy, setBusy] = useState(false),
@@ -77,8 +78,13 @@ export default function Assistant({
     setError("");
     setQ("");
     try {
-      if (question === "/reset") await api("chat/reset", {});
-      else await api("chat/messages", { question });
+      if (question === "/reset") {
+        await api("chat/reset", {});
+        setFollowups([]);
+      } else {
+        const result = await api("chat/messages", { question });
+        setFollowups(result.choices || []);
+      }
       await load();
       await refresh();
     } catch (e) {
@@ -153,6 +159,9 @@ export default function Assistant({
                 <p>{c.text}</p>
               </details>
             ))}
+            {m === items[items.length - 1] && !summary && followups.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
+              {followups.map(label => <Button key={label} size="sm" variant="outline" disabled={busy} onClick={() => send(label)}>{label}</Button>)}
+            </div>}
             {m.reference && pending.includes(m.reference) && (
               <Button onClick={() => pay(m.reference!)}>
                 Continue to payment <ArrowRight size={16} />

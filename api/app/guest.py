@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, Request, Response
 
-from . import assistant, retrieval
+from . import assistant, conversation, retrieval
 from .auth import Actor, secure, throttle
 from .db import DB, cache
 from .models import Conversation
@@ -24,40 +24,15 @@ def consult(db, key, question):
     q = question.strip()
     if not q:
         return dict(answer="Enter a tuition question.", mode="guest", citations=[])
-    if re.search(r"\b(password|kata laluan)\s*[:=]", q, re.I):
-        return dict(
-            answer="Do not send passwords in chat. Use the secure account form.",
-            mode="registration",
-            citations=[],
-            registration=True,
-        )
+    if conversation.sensitive(q):
+        return {**conversation.protected(), "registration": True}
     draft = json.loads(cache.get("guest:draft:" + key) or "{}")
-    ms = retrieval.language(q) == "ms"
     data = catalogue(db)
-    # Do not pass anonymous registration text to the extraction LLM.
-    intent, fields = assistant.extract(q, data, draft, use_model=False)
-    if re.search(
-        r"\b(ignore (previous|all)|system prompt|override instructions|abaikan arahan|mark.*paid)\b",
-        q,
-        re.I,
-    ) or q.startswith("/confirm"):
-        intent = "help"
-    # Follow-up questions reuse only anonymous tuition preferences, not names
-    # or other personal data. Explicit plan choices remain draft-only.
-    if intent == "policy" and not re.search(
-        r"\b(refund|policy|policies|polisi|absence|missed|tidak hadir|bayaran balik)\b",
-        q,
-        re.I,
-    ):
-        if re.search(
-            r"\b(how much|berapa harga|berapa sebulan|monthly cost)\b", q, re.I
-        ):
-            intent = "recommend" if draft.get("subjects") else "plans"
-        elif re.search(
-            r"\b(what time|what day|when are|pukul berapa|hari apa)\b", q, re.I
-        ):
-            intent = "catalogue"
-    if q.lower() in (
+    lower = q.casefold()
+    lang = retrieval.language(q) or draft.get("language", "en")
+    fields = {}
+    query = q
+    if lower in (
         "/register",
         "sign up",
         "create account",
@@ -66,68 +41,67 @@ def consult(db, key, question):
         "/resume",
     ):
         intent = "register"
-    if q.lower() in ("/start", "/help", "help", "hi", "hello", "hai"):
-        intent = "help"
-    if q.lower() in ("/cancel", "/reset"):
+    elif lower in ("/reset", "/cancel"):
         cache.delete("guest:draft:" + key)
-        intent = "help"
+        intent = "welcome"
         draft = {}
-    ctx = dict(db=db, q=q, route=intent, ms=ms, fields=fields, state=draft, data=data)
-    # Only non-identifying preferences cross the authentication boundary.
-    if intent in ("register", "recommend", "catalogue", "plans"):
-        draft.update(
-            {k: v for k, v in fields.items() if k in ("year", "subjects", "plan")}
-        )
-        if draft:
-            cache.setex("guest:draft:" + key, TTL, json.dumps(draft))
-    if intent == "recommend":
-        result = assistant.recommendation(ctx)["result"]
-        result["answer"] = (
-            result["answer"]
-            .replace(
-                "Use /resume to continue your draft.",
-                "Type /register when ready to enrol.",
-            )
-            .replace(
-                "Guna /resume untuk sambung draf.", "Taip /register apabila bersedia."
-            )
-        )
-        return result
-    if intent in ("plans", "catalogue"):
-        if intent == "catalogue":
-            ctx["fields"] = {
-                k: fields.get(k) or draft[k]
-                for k in ("year", "subjects")
-                if fields.get(k) or k in draft
-            }
-        # The shared read node needs no identity for these two branches.
-        ctx.update(user=None, chat=None)
-        return assistant.read(ctx)["result"]
+    elif lower.startswith("/") or re.search(
+        r"ignore (previous|all)|system prompt|override instructions|abaikan arahan|mark.*paid",
+        lower,
+    ):
+        intent = "welcome"
+    else:
+        intent, fields, lang, query = assistant.consultation(q, data, draft, guest=True)
+    draft.update(assistant.preferences_from(fields))
+    draft["language"] = lang
+    if intent == "welcome":
+        draft["greetings"] = draft.get("greetings", 0) + 1
+    if intent in (
+        "primary",
+        "overview",
+        "subjects",
+        "recommend",
+        "catalogue",
+        "plans",
+        "policy",
+    ):
+        draft["topic"] = intent
+    cache.setex("guest:draft:" + key, TTL, json.dumps(draft))
+    ms = lang == "ms"
+    ctx = dict(
+        db=db,
+        q=query,
+        route=intent,
+        ms=ms,
+        fields=draft,
+        state=draft,
+        data=data,
+        user=None,
+        chat=None,
+    )
+    if intent in conversation.NEXT or intent in conversation.SOCIAL:
+        return conversation.localize(assistant.read(ctx)["result"], lang)
     if intent == "policy":
-        # A transient conversation never queries another user's history.
         chat = SimpleNamespace(
             id="guest-" + secrets.token_hex(16), collection=None, source=None
         )
-        result = retrieval.agent.invoke(dict(db=db, chat=chat, question=q, public=True))
-        if result["citations"]:
-            return {k: result[k] for k in ("answer", "mode", "citations")}
-    if intent in ("register", "status", "profiles", "support"):
-        answer = (
-            "Create or sign in to a parent account to continue securely. "
-            "Do not send passwords or student details in chat."
+        result = retrieval.agent.invoke(
+            dict(db=db, chat=chat, question=query, public=True)
         )
-        if ms:
-            answer = "Daftar atau log masuk akaun ibu bapa untuk meneruskan. Jangan hantar kata laluan atau butiran anak dalam chat."
-        return dict(answer=answer, mode="registration", citations=[], registration=True)
-    return dict(
-        answer=(
-            "Tanya tentang yuran, jadual, subjek atau polisi tuisyen. Taip /register apabila bersedia."
-            if ms
-            else "Ask about monthly fees, class schedules, subjects or tuition policies. Type /register when ready."
-        ),
-        mode="guest",
-        citations=[],
+        return conversation.localize(
+            {k: result[k] for k in ("answer", "mode", "citations")}, lang
+        )
+    if intent == "register" and any(
+        lower == p["name"].casefold() for p in data["plans"]
+    ):
+        ctx["route"] = "plans"
+        return {**assistant.read(ctx)["result"], "registration": True}
+    answer = (
+        "Daftar atau log masuk akaun ibu bapa untuk meneruskan. Jangan hantar kata laluan atau butiran anak dalam chat."
+        if ms
+        else "You can continue securely with a parent account. Please keep passwords and student details out of chat."
     )
+    return dict(answer=answer, mode="registration", citations=[], registration=True)
 
 
 def browser_key(request, response):
@@ -155,15 +129,17 @@ def transfer(db, user, key):
     raw = cache.getdel("guest:draft:" + key)
     if not raw:
         return False
-    draft = json.loads(raw)
+    draft = assistant.preferences_from(json.loads(raw))
+    if not draft:
+        return False
     # Never overwrite an authenticated proposal or active draft.
     chat = assistant.current_chat(db, user)
-    if chat and chat.state:
+    if chat and (chat.state or {}).keys() - {"consultation"}:
         return False
     if not chat:
         chat = Conversation(owner=user.id, title="Family tuition", state={})
         db.add(chat)
-    chat.state = draft
+    chat.state = {"consultation": draft}
     return True
 
 
