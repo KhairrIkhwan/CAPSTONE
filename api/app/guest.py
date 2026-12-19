@@ -42,7 +42,7 @@ def consult(db, key, question):
         "/resume",
     ):
         intent = "register"
-    elif lower in ("/reset", "/cancel"):
+    elif lower in ("/start", "/reset", "/cancel"):
         cache.delete("guest:draft:" + key)
         intent = "welcome"
         draft = {}

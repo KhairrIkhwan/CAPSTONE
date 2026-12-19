@@ -384,6 +384,10 @@ def process(update, db):
         "Ask about tuition fees, schedules or policies. Type /register to get started."
     )
     registration_reply = None
+    # Start over even when an unfinished guest registration is awaiting input.
+    # Keep /start <link-code> untouched for Telegram account linking.
+    if not callback and question.strip().casefold() == "/start":
+        cache.delete("telegram:registration:" + cid)
     if (
         not callback
         and not question.startswith("/start ")

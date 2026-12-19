@@ -980,6 +980,13 @@ def respond(db, user, q, channel="web"):
     begin = time.perf_counter()
     db.scalar(select(User.id).filter_by(id=user.id).with_for_update())
     chat = current_chat(db, user)
+    # A plain /start is a new consultation, not a repeated greeting.
+    # Archive the old conversation so retrieval cannot reuse its turns.
+    # This only discards unfinished chat state, never settled business data.
+    if q.strip().casefold() == "/start" and chat:
+        chat.archived = True
+        chat.state = {}
+        chat = None
     if not chat:
         chat = Conversation(owner=user.id, title="Family tuition", state={})
         db.add(chat)

@@ -1509,3 +1509,57 @@ def test_public_survey_answers_actual_questions():
         "answer"
     ]
     assert all(name in comparison for name in ["Basic", "Plus", "Complete"])
+
+
+@pytest.mark.parametrize("signed_in", [False, True])
+def test_start_isolates_previous_consultation(signed_in, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    c = login() if signed_in else TestClient(app, headers={"x-eduflow": "1"})
+    path = A + ("chat/messages" if signed_in else "guest/chat")
+
+    def ask(question):
+        response = c.post(path, json={"question": question})
+        assert response.is_success, response.text
+        return response.json()
+
+    assert "Year 5" in ask("Browse Year 5")["answer"]
+    assert "Year 5" in ask("Browse subjects")["answer"]
+    for _ in range(2):
+        assert "AI tuition assistant" in ask("/start")["answer"]
+    result = ask("Hi, I would like to know more about your tuition services.")
+    assert "Year 5" not in result["answer"]
+    assert "which school year" in result["answer"].lower()
+    assert "Year 4" in ask("4")["answer"]
+    followup = ask("Browse subjects")
+    assert "Year 4" in followup["answer"]
+    assert "Year 5" not in followup["answer"]
+    if signed_in:
+        history = c.get(A + "chat/conversations").json()["messages"]
+        assert all(turn["question"] != "Browse Year 5" for turn in history)
+        assert not workspace(c)["students"]
+
+
+def test_telegram_start_discards_guest_registration_and_context(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    sent = []
+    monkeypatch.setattr(
+        integrations, "send", lambda cid, text, buttons=None: sent.append(text)
+    )
+    cid = secrets.randbelow(10**11)
+
+    def send(question):
+        update = {
+            "update_id": secrets.randbits(60),
+            "message": {"chat": {"id": cid, "type": "private"}, "text": question},
+        }
+        with Session(engine) as db:
+            assert integrations.process(update, db)["ok"]
+        return sent[-1]
+
+    assert "Year 5" in send("Browse Year 5")
+    assert "full name" in send("/register")
+    assert "AI tuition assistant" in send("/start")
+    assert not integrations.cache.get("telegram:registration:" + str(cid))
+    reply = send("Hi, I would like to know more about your tuition services.")
+    assert "Year 5" not in reply
+    assert "which school year" in reply.lower()
