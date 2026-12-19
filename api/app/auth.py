@@ -46,6 +46,7 @@ if oidc_enabled:
 
 class User(Record):
     """Persist a parent or staff account and its active identity-provider links."""
+
     __tablename__ = "users"
     email: Mapped[str] = mapped_column(unique=True)
     name: Mapped[str]
@@ -71,12 +72,14 @@ def profile(u: User):
 
 class Login(BaseModel):
     """Validate the email and password accepted by the sign-in endpoint."""
+
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
 
 
 class Register(Login):
     """Add the bounded display name required when creating a parent account."""
+
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
 
 
@@ -151,6 +154,7 @@ Actor = Annotated[User, Depends(current)]
 
 def require(*roles):
     """Build a dependency that allows only the listed account roles."""
+
     def check(user: Actor):
         """Reject callers whose active role is outside the allowed set."""
         if user.role not in roles:
@@ -243,6 +247,7 @@ def send_verification(user, data):
 
 class Verification(BaseModel):
     """Carry the one-time email verification token submitted by the browser."""
+
     code: str
 
 

@@ -86,6 +86,7 @@ def catalogue_benchmark():
 
 def api_benchmark(client, requests):
     """Measure endpoint latency and success rate at each configured concurrency."""
+
     def fetch(_):
         """Time one class-catalogue request and record whether its response is valid."""
         start = time.perf_counter()

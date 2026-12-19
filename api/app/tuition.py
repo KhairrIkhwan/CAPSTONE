@@ -50,11 +50,13 @@ def stripe_enabled():
 
 class Input(BaseModel):
     """Base request model that rejects fields the API does not explicitly accept."""
+
     model_config = ConfigDict(extra="forbid")
 
 
 class Child(Input):
     """Validated student profile fields with an optional staff-selected owner."""
+
     name: Name
     year: int = Field(ge=1, le=6)
     owner: str | None = None
@@ -62,6 +64,7 @@ class Child(Input):
 
 class Course(Input):
     """English and Malay labels plus publication status for a catalogue subject."""
+
     name: Name
     malay: Name
     active: bool = True
@@ -69,6 +72,7 @@ class Course(Input):
 
 class Lesson(Input):
     """Tutor, year, schedule, subject, and capacity for a weekly class."""
+
     year: int = Field(ge=1, le=6)
     tutor: Name
     subject: str
@@ -80,6 +84,7 @@ class Lesson(Input):
 
 class Package(Input):
     """Monthly plan price, class limit, and eligible subject list."""
+
     name: Name
     price: int = Field(ge=2, le=10000)
     limit: int = Field(ge=1, le=12)
@@ -89,6 +94,7 @@ class Package(Input):
 
 class Selection(Input):
     """Student, plan, and class identifiers submitted for quote validation."""
+
     student: str
     plan: str
     classes: list[str] = Field(min_length=1, max_length=12)
@@ -96,6 +102,7 @@ class Selection(Input):
 
 class Booking(Selection):
     """A selection paired with its verified quote and idempotency key."""
+
     quote: str
     request_key: str = Field(min_length=12, max_length=100)
 
@@ -543,6 +550,7 @@ def me(user: Actor):
 
 class Role(Input):
     """Allowed account role values for the super-admin role-change endpoint."""
+
     role: Literal["admin", "parent"]
 
 
@@ -575,6 +583,7 @@ def read(db: DB, user: Actor):
 
 class Response(Input):
     """Bounded plain-text message sent as the response to a support ticket."""
+
     message: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)
     ]

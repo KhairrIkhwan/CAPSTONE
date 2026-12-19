@@ -36,11 +36,13 @@ router = APIRouter(tags=["Chat"])
 
 class Message(BaseModel):
     """Limit a chat request to one non-empty user message."""
+
     question: str = Field(min_length=1, max_length=1600)
 
 
 class Context(TypedDict, total=False):
     """State passed between nodes in the shared assistant workflow graph."""
+
     user: User
     db: object
     chat: Conversation

@@ -258,6 +258,7 @@ def rank_passages(rows, question, query, overview=False):
 
 class State(TypedDict, total=False):
     """Question, account, and retrieved passages passed through the search graph."""
+
     public: bool
     db: Session
     chat: Conversation

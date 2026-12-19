@@ -40,6 +40,7 @@ def link(user: Actor):
 
 class GuestLink(BaseModel):
     """Validate the temporary guest handoff token submitted by a parent."""
+
     code: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
 
 

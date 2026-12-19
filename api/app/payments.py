@@ -78,6 +78,7 @@ def expire(db):
 
 class Checkout(BaseModel):
     """Identify the pending enrolment for which the parent requests checkout."""
+
     reference: str
 
 

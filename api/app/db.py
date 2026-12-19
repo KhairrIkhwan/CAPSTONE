@@ -26,11 +26,13 @@ def now():
 
 class Base(DeclarativeBase):
     """Base SQLAlchemy metadata collection used by application models."""
+
     pass
 
 
 class Record(Base):
     """Common primary key and UTC creation timestamp inherited by database rows."""
+
     __abstract__ = True
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: str(uuid4())

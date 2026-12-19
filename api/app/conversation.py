@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 class Interpretation(BaseModel):
     """Constrain model output to validated read modes and extracted preferences."""
+
     intent: Literal[
         "welcome",
         "overview",
