@@ -352,10 +352,15 @@ def test_cross_channel(monkeypatch):
     assert c.post(A + "webhooks/telegram", json={}).status_code == 403
     assert send("/start " + code, 0, "group").is_success and not sent
     assert send("/start " + code, 1).is_success
-    say(c, "Register Aida, Year 5")
+    assert send("I want to register my child for tuition", 5).is_success
+    assert "child’s name" in sent[-1][0]
+    assert send("For Tuition", 6).is_success
+    assert "child’s name" in sent[-1][0]
+    assert "year" in say(c, "Aida").json()["answer"].lower()
+    say(c, "Year 5")
     assert send("Matematik dan Sains pakej Basic", 2).is_success
     assert send("Matematik dan Sains pakej Basic", 2).is_success
-    assert len(sent) == 2
+    assert len(sent) == 4
     command = sent[-1][1][0]["callback_data"]
     acknowledgements = []
 
@@ -382,6 +387,7 @@ def test_cross_channel(monkeypatch):
         ).is_success
     assert acknowledgements == ["action"]
     assert len(workspace(c)["enrolments"]) == 1
+    assert workspace(c)["enrolments"][0]["snapshot"]["name"] == "Aida"
     assert workspace(c)["enrolments"][0]["status"] == "PENDING_PAYMENT"
     assert "/?pay=" in sent[-1][0]
     ref = workspace(c)["enrolments"][0]["reference"]
@@ -660,9 +666,34 @@ def test_package_recommendations_are_read_only(question, expected):
         assert after[key] == before[key]
 
 
+@pytest.mark.parametrize(
+    ("message", "name"),
+    [
+        ("Register my child whose name is Mei Lin, Year 4", "Mei Lin"),
+        ("My daughter's name is Aisha", "Aisha"),
+        ("Daftar anak saya bernama Nur Aina, Tahun 4", "Nur Aina"),
+        ("Register my daughter for Year 4 classes", None),
+        ("Register my child", None),
+        ("Register Mei Lin for tuition", "Mei Lin"),
+        ("For Tuition", None),
+    ],
+)
+def test_extract_child_name_while_awaiting_name(message, name):
+    from app.assistant import extract
+
+    _, fields = extract(
+        message, {"plans": [], "subjects": []}, {"missing": "name"}, False
+    )
+    assert fields.get("name") == name
+
+
 def test_questions_do_not_overwrite_incomplete_registration():
     c = login()
-    assert "name" in say(c, "I want to register my child").json()["answer"]
+    assert (
+        "child’s name"
+        in say(c, "I want to register my child for tuition").json()["answer"]
+    )
+    assert "child’s name" in say(c, "for tuition").json()["answer"]
     unrelated = say(c, "What is the capital city of Japan?").json()
     assert not unrelated["citations"]
     assert "couldn’t verify" in unrelated["answer"]
@@ -1210,17 +1241,32 @@ def test_telegram_guest_to_paid_enrolment_and_receipt(monkeypatch):
     ref = workspace(c)["enrolments"][0]["reference"]
     assert workspace(c)["enrolments"][0]["status"] == "PENDING_PAYMENT"
     assert sent[-1][1][0]["callback_data"] == "/paydemo " + ref
+    message("/receipt", 20)
+    assert not documents and "No paid receipt" in sent[-1][0]
     message("/paydemo " + ref, 6, True)
     assert workspace(c)["enrolments"][0]["status"] == "CONFIRMED"
-    message("/receipt " + ref, 7)
+    receipt_command = sent[-1][1][0]["callback_data"]
+    assert receipt_command == "/receipt " + ref
+    message(receipt_command, 7, True)
     filename, content, media = documents[0]
     assert filename == ref + "-receipt.pdf" and media == "application/pdf"
     assert len(PdfReader(BytesIO(content)).pages) >= 1
+    latest = book(c)["reference"]
+    assert c.post(A + "payments/" + latest + "/simulate").is_success
+    book(c)  # A newer unpaid booking has no receipt.
+    other = login()
+    foreign = book(other)["reference"]
+    assert other.post(A + "payments/" + foreign + "/simulate").is_success
+    message("/receipt " + foreign, 8)
+    assert len(documents) == 1 and "No paid receipt" in sent[-1][0]
+    message("/receipt", 9)
+    assert documents[-1][0] == latest + "-receipt.pdf"
+    assert latest in PdfReader(BytesIO(documents[-1][1])).pages[0].extract_text()
     assert c.post(A + "auth/logout", json={}).is_success
     assert c.post(
         A + "auth/login", json={"email": email, "password": password}
     ).is_success
-    assert workspace(c)["enrolments"][0]["reference"] == ref
+    assert ref in {e["reference"] for e in workspace(c)["enrolments"]}
 
 
 def test_telegram_conversational_demo_registration(monkeypatch):

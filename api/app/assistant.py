@@ -44,7 +44,6 @@ class Fields(BaseModel):
     intent: Literal[
         "register", "catalogue", "plans", "status", "profiles", "support", "policy"
     ]
-    name: str
     year: int
     subjects: list[str]
     plan: str
@@ -90,35 +89,33 @@ def extract(q, data, draft, use_model=True):
     year = re.search(r"(?:year|darjah|tahun|standard|grade|yr)\s*([1-6])\b", lower)
     if draft.get("missing") == "year" and lower in list("123456"):
         year = re.fullmatch("([1-6])", lower)
-    match = re.search(
-        r"(?:daftar(?:kan)?|register|enrol[l]?|named|nama(?:nya)?|name is|name:|for)\s+(?:(?:my|anak|saya|child|son|daughter|student)\s+)*([\w'’-]+(?:\s+[\w'’-]+){0,3})",
+    # Prefer the actual name marker in "register my child whose name is ...".
+    marker = re.search(
+        r"\b(?:named|name(?: is|\s*:)|bernama|nama(?:nya| anak saya)?(?: ialah| adalah)?|"
+        r"(?:my (?:child|son|daughter)|anak saya) is)\s+",
+        q,
+        re.I,
+    ) or re.search(
+        r"\b(?:daftar(?:kan)?|register|enroll?|(?:book(?:ing)?|classes|tuition) for)\s+"
+        r"(?:(?:my|anak|saya|child|son|daughter|student)\s+)*",
         q,
         re.I,
     )
     name = None
-    if match:
+    if marker:
         candidate = re.split(
-            r"\s+(?:in|for|to|with|year|darjah|tahun|standard|grade|pakej|plan|untuk|age)\b",
-            match[1],
+            r"\b(?:in|is|for|to|with|who|year|yr|darjah|tahun|standard|grade|"
+            r"pakej|plan|untuk|age|aged|please|my|anak|child|son|daughter|student|"
+            r"classes|tuition|a|the|saya)\b|[,.;!?]",
+            q[marker.end() :],
+            maxsplit=1,
             flags=re.I,
-        )[0]
-        if candidate.lower() not in [
-            "my",
-            "anak",
-            "child",
-            "student",
-            "a",
-            "a child",
-            "my child",
-            "classes",
-            "tuition",
-            "a student",
-            "saya",
-            "year",
-            "darjah",
-            "tahun",
-        ] and not any(x.isdigit() for x in candidate):
-            name = candidate.strip().title()
+        )[0].strip()
+        if re.fullmatch(
+            r"[^\W\d_]+(?:['’-][^\W\d_]+)*(?:\s+[^\W\d_]+(?:['’-][^\W\d_]+)*){0,3}",
+            candidate,
+        ):
+            name = candidate.title()
     # An active draft is not an intent. Questions and read-only requests must
     # never be interpreted as child details or silently refresh a proposal.
     question = "?" in q or bool(
@@ -148,8 +145,14 @@ def extract(q, data, draft, use_model=True):
         re.search(r"\b(register|enrol[l]?|daftar(?:kan)?|sign up|book)\b", lower)
     )
     missing = draft.get("missing")
+    tuition_only_reply = missing == "name" and re.fullmatch(
+        r"(?:for\s+)?tuition(?:\s+classes)?[.!]?", lower
+    )
     if (
         missing == "name"
+        and not tuition_only_reply
+        and not marker
+        and not explicit_registration
         and not question
         and not advice
         and not (year or subjects or plan)
@@ -186,6 +189,7 @@ def extract(q, data, draft, use_model=True):
         and not question
         and (
             name
+            or tuition_only_reply
             or year
             or subjects
             or plan
@@ -246,14 +250,6 @@ def extract(q, data, draft, use_model=True):
                     ("human", q),
                 ]
             )
-            if (
-                f.name
-                and f.name.lower() in lower
-                and not name
-                and not draft.get("name")
-                and not (year or subjects or plan)
-            ):
-                name = f.name
             if f.plan and not plan:
                 plan = next(
                     (

@@ -14,9 +14,8 @@ from sqlalchemy.exc import IntegrityError
 from . import assistant, guest, payments
 from .auth import Actor, Register, User, hasher, origin, throttle
 from .db import DB, Session, cache, engine, now
-from .models import Notification
+from .models import Enrolment, Notification, Payment
 from .receipts import render_receipt
-from .tuition import lookup
 
 router = APIRouter(tags=["Integrations"])
 token = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -367,22 +366,44 @@ def process(update, db):
                     raise HTTPException(403, "Parent payment only")
                 e = payments.simulate(question.split()[1], user, db)
                 reply = f"Demo payment received for {e.reference}. Type /receipt {e.reference} to download your PDF."
-                send(cid, reply)
+                send(
+                    cid,
+                    reply,
+                    [
+                        {
+                            "text": "Download PDF receipt",
+                            "callback_data": "/receipt " + e.reference,
+                        }
+                    ],
+                )
                 return {"ok": True}
-            if re.fullmatch(r"/receipt EF-[A-F0-9]{8}", question, re.I):
-                enrolment = lookup(db, user, question.split()[1].upper())
-                payment = payments.payment(db, enrolment)
-                if (
-                    user.role != "parent"
-                    or enrolment.owner != user.id
-                    or enrolment.status not in ("CONFIRMED", "COMPLETED")
-                    or not payment
-                    or payment.status != "PAID"
-                    or not payment.paid_at
-                ):
-                    raise HTTPException(
-                        403, "Receipt available only after confirmed payment."
+            if question.split()[0].lower() == "/receipt":
+                if user.role != "parent":
+                    raise HTTPException(403, "Parent receipts only.")
+                match = re.fullmatch(
+                    r"/receipt(?:\s+(EF-[A-F0-9]{8}))?", question, re.I
+                )
+                if not match:
+                    raise HTTPException(400, "Use /receipt or /receipt EF-12345678.")
+                query = (
+                    select(Enrolment, Payment)
+                    .join(Payment)
+                    .where(
+                        Enrolment.owner == user.id,
+                        Payment.owner == user.id,
+                        Enrolment.status.in_(("CONFIRMED", "COMPLETED")),
+                        Payment.status == "PAID",
+                        Payment.paid_at.is_not(None),
                     )
+                )
+                if match[1]:
+                    query = query.where(Enrolment.reference == match[1].upper())
+                row = db.execute(
+                    query.order_by(Payment.paid_at.desc(), Enrolment.reference).limit(1)
+                ).first()
+                if row is None:
+                    raise HTTPException(404, "No paid receipt found.")
+                enrolment, payment = row
                 response = httpx.post(
                     f"https://api.telegram.org/bot{token}/sendDocument",
                     data={"chat_id": cid},
@@ -406,9 +427,7 @@ def process(update, db):
                 )
             )
             if result["mode"] == "status":
-                reply += (
-                    "\nFor a paid booking, type /receipt followed by its EF reference."
-                )
+                reply += "\nType /receipt for your latest paid receipt, or add a booking reference."
             if result.get("confirm"):
                 buttons = [
                     {
