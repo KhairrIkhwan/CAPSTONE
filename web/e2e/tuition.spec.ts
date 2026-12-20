@@ -233,10 +233,14 @@ test("anonymous web consultation before parent registration", async ({page}) => 
   await expect(page.getByRole("timer")).toBeVisible();
   await page.getByRole("button", {name: "Confirm booking"}).click();
   await page.getByRole("button", {name: "Continue to payment"}).click();
-  await page.getByRole("button", {name: /Simulate payment ·/}).click();
+  const payment = page.getByRole("dialog", {name: /Payment · EF-/});
+  await expect(payment).toBeVisible();
+  await payment.getByRole("button", {name: /Simulate payment ·/}).click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", {name: "Download receipt"}).click();
   expect((await download).suggestedFilename()).toMatch(/receipt\.pdf$/);
+  await payment.or(page.getByRole("dialog", {name: /Enrolment · EF-/})).getByText("Back to chat").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(page.url()).toBe(url);
   await page.getByRole("button", {name: "Sign out"}).click();
   await expect(page.getByText("Guest tuition assistant")).toBeVisible();

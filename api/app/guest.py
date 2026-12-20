@@ -19,6 +19,10 @@ COOKIE = "eduflow_guest"
 
 
 def consult(db, key, question):
+    return conversation.greet(_consult(db, key, question), question)
+
+
+def _consult(db, key, question):
     """Answer a guest turn using temporary state and public knowledge only."""
     throttle("guest:global", 180)
     throttle("guest:rate:" + key, 20)

@@ -393,7 +393,7 @@ def test_cross_channel(monkeypatch):
     assert acknowledgements == ["action"]
     assert len(workspace(c)["enrolments"]) == 1
     assert workspace(c)["enrolments"][0]["status"] == "PENDING_PAYMENT"
-    assert "/?pay=" in sent[-1][0]
+    assert sent[-1][1][0]["callback_data"].startswith("/reviewpay EF-")
     ref = workspace(c)["enrolments"][0]["reference"]
     assert c.post(A + "payments/" + ref + "/simulate").is_success
     with Session(engine) as db:
@@ -1233,7 +1233,7 @@ def test_telegram_guest_to_paid_enrolment_and_receipt(monkeypatch):
         and sent[-1][1][0]["callback_data"] == "ask:en:subjects"
     )
     message("salam", -1)
-    assert "Hai" in sent[-1][0]
+    assert "Waalaikumussalam" in sent[-1][0]
     message("List classes for Year 6, Mandarin", 0)
     assert "Y6" in sent[-1][0]
     message("Basic", 1)
@@ -1256,6 +1256,9 @@ def test_telegram_guest_to_paid_enrolment_and_receipt(monkeypatch):
     assert sent[-1][1], sent[-1][0]
     message(sent[-1][1][0]["callback_data"], 5, True)
     ref = workspace(c)["enrolments"][0]["reference"]
+    assert workspace(c)["enrolments"][0]["status"] == "PENDING_PAYMENT"
+    assert sent[-1][1][0]["callback_data"] == "/reviewpay " + ref
+    message("/reviewpay " + ref, 42, True)
     assert workspace(c)["enrolments"][0]["status"] == "PENDING_PAYMENT"
     assert sent[-1][1][0]["callback_data"] == "/paydemo " + ref
     message("/paydemo " + ref, 6, True)
@@ -1400,7 +1403,7 @@ def test_consultation_social_turns_and_context(signed_in, monkeypatch):
         ("hello", "AI"),
         ("hi", "again"),
         ("👋🏽", "Still here"),
-        ("salam", "Hai"),
+        ("salam", "Waalaikumussalam"),
         ("terima kasih", "Sama-sama"),
         ("bye", "Bye"),
     ):
@@ -1636,3 +1639,67 @@ def test_telegram_real_accounts_use_website_and_cancel_clears_demo_draft(monkeyp
             db, cid, "/register_here", {}
         )
         assert not integrations.cache.exists(key)
+
+
+def test_web_and_telegram_follow_the_same_survey_and_booking(monkeypatch):
+    from sqlalchemy import select
+
+    from app import assistant, conversation
+    from app.auth import User
+
+    def unexpected(*args):
+        pytest.fail(f"Unexpected classification for {args[0]}")
+
+    monkeypatch.setattr(conversation, "interpret", unexpected)
+    c = login()
+    telegram = login()
+    with Session(engine, expire_on_commit=False) as db:
+        parent = db.scalar(
+            select(User).filter_by(id=telegram.get(A + "auth/me").json()["id"])
+        )
+        for question, expected in [
+            ("/start", "EduFlow"),
+            ("Assalam", "Waalaikumussalam"),
+            (
+                "Assalamualaikum, saya nak tanya tentang kelas tuisyen.",
+                "Waalaikumussalam",
+            ),
+            ("What subjects do you offer for Year 5?", "Mathematics"),
+            ("Do you have Mathematics and English classes for Year 5?", "English (Y5)"),
+            ("Who are the tutors?", "Farah Ali"),
+            ("How much per month?", "Basic"),
+            ("Apakah subjek yang ditawarkan untuk Darjah 4?", "Darjah 4"),
+            (
+                "Ada kelas Matematik, Sains dan Bahasa Inggeris untuk Darjah 4?",
+                "Sains (Y4)",
+            ),
+            ("Berapa harga sebulan?", "Plus"),
+            ("Pakej mana yang paling berbaloi untuk tiga subjek?", "Plus"),
+            ("Saya nak daftar akaun.", "dah log masuk"),
+            ("am i in my acc now?", "signed in"),
+            ("I want to register my child for tuition.", "child’s name"),
+            ("Hana", "school year"),
+            ("Year 5", "subjects"),
+            ("Mathematics and English", "Recommended: Basic"),
+            ("Basic", "Hana · Year / Darjah 5"),
+        ]:
+            web = say(c, question).json()
+            tg = assistant.respond(db, parent, question, "telegram")
+            assert expected in web["answer"], (question, web)
+            assert tg["answer"] == web["answer"]
+            if expected == "Plus":
+                assert (
+                    "Plus" in web["answer"].splitlines()[0] and "210" in web["answer"]
+                )
+        assert "For Tuition" not in web["answer"]
+        assert not workspace(c)["students"]
+        assert say(telegram, "Confirm").status_code == 409
+        assert assistant.respond(db, parent, "Confirm", "telegram")[
+            "reference"
+        ].startswith("EF-")
+    assert say(c, "Confirm").json()["reference"].startswith("EF-")
+    assert say(c, "Confirm").status_code == 409
+    booking = workspace(c)["enrolments"][0]
+    assert booking["status"] == "PENDING_PAYMENT"
+    assert booking["snapshot"]["name"] == "Hana"
+    assert len(booking["snapshot"]["classes"]) == 2

@@ -399,6 +399,46 @@ def process(update, db):
     seen = "update:" + str(update["update_id"])
     if not cache.set(seen, "1", ex=86400, nx=True):
         return {"ok": True}
+    user = db.scalar(
+        select(User)
+        .filter_by(telegram_id=cid, enabled=True, verified=True)
+        .with_for_update()
+    )
+    review_payment = callback and re.fullmatch(r"/reviewpay (EF-[A-F0-9]{8})", question)
+    if review_payment and user and user.role == "parent":
+        ref = review_payment[1]
+        try:
+            booking = lookup(db, user, ref)
+            if booking.status != "PENDING_PAYMENT" or booking.expires <= now():
+                raise HTTPException(409, "This payment is no longer pending.")
+            summary = f"{ref} · {booking.snapshot['plan']} · RM {booking.amount}\nDemo payment only. No money will be charged."
+            if callback.get("id"):
+                try:
+                    httpx.post(
+                        f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                        json={
+                            "callback_query_id": callback["id"],
+                            "show_alert": True,
+                            "text": summary,
+                        },
+                        timeout=3,
+                    ).raise_for_status()
+                except httpx.HTTPError:
+                    pass
+            send(
+                cid,
+                summary,
+                [
+                    {
+                        "text": "Simulate payment (demo)",
+                        "callback_data": "/paydemo " + ref,
+                    },
+                    {"text": "Back to chat", "callback_data": "/back_to_chat"},
+                ],
+            )
+        except HTTPException as exc:
+            send(cid, str(exc.detail))
+        return {"ok": True}
     if callback.get("id") and not question.startswith("cite:"):
         # Acknowledge the button promptly, before potentially slow checkout work.
         try:
@@ -410,11 +450,6 @@ def process(update, db):
         except httpx.HTTPError:
             # An expired UI acknowledgement must not prevent a valid action.
             pass
-    user = db.scalar(
-        select(User)
-        .filter_by(telegram_id=cid, enabled=True, verified=True)
-        .with_for_update()
-    )
     if callback and question.startswith("cite:"):
         try:
             show_citation(db, cid, user, question[5:], callback.get("id"))
@@ -562,6 +597,12 @@ def process(update, db):
                     reply += " Type /resume to continue your guest tuition selection."
     elif user:
         try:
+            if callback and question == "/back_to_chat":
+                send(
+                    cid,
+                    "Payment is still pending. Ask for payment status to return to checkout.",
+                )
+                return {"ok": True}
             if question.casefold() == "/account":
                 send(
                     cid,
@@ -650,11 +691,10 @@ def process(update, db):
                 link = payments.start(db, user, result["reference"])
                 db.commit()
                 if link.startswith("/"):
-                    reply += "\nDemo payment only: " + origin + link
                     buttons = [
                         {
-                            "text": "Simulate payment (demo)",
-                            "callback_data": "/paydemo " + result["reference"],
+                            "text": "Continue to payment",
+                            "callback_data": "/reviewpay " + result["reference"],
                         }
                     ]
                 elif link.startswith("https://"):
@@ -672,7 +712,6 @@ def process(update, db):
             result = guest.consult(db, "tg:" + cid, question)
             reply = result["answer"]
             if result.get("registration"):
-                reply += "\nHow would you like to continue?"
                 buttons = registration_choices()
             else:
                 buttons = browse_buttons(result, cid, None)

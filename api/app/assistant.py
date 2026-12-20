@@ -44,6 +44,7 @@ class Context(TypedDict, total=False):
     """State passed between nodes in the shared assistant workflow graph."""
 
     user: User
+    channel: str
     db: object
     chat: Conversation
     q: str
@@ -87,7 +88,7 @@ def extract(q, data, draft):
     if draft.get("missing") == "year" and lower in list("123456"):
         year = re.fullmatch("([1-6])", lower)
     match = re.search(
-        r"(?:daftar(?:kan)?|register|enrol[l]?|named|nama(?:nya)?|name is|name:|for)\s+(?:(?:my|anak|saya|child|son|daughter|student)\s+)*([\w'’-]+(?:\s+[\w'’-]+){0,3})",
+        r"(?:daftar(?:kan)?|register|enrol[l]?|named|nama(?:nya)?|name is|name:|book for)\s+(?:(?:my|anak|saya|child|son|daughter|student)\s+)*([\w'’-]+(?:\s+[\w'’-]+){0,3})",
         q,
         re.I,
     )
@@ -98,22 +99,31 @@ def extract(q, data, draft):
             match[1],
             flags=re.I,
         )[0]
-        if candidate.lower() not in [
-            "my",
-            "anak",
-            "child",
-            "student",
-            "a",
-            "a child",
-            "my child",
-            "classes",
-            "tuition",
-            "a student",
-            "saya",
-            "year",
-            "darjah",
-            "tahun",
-        ] and not any(x.isdigit() for x in candidate):
+        if (
+            not re.match(
+                r"^(for|to|in|with|untuk|kelas|tuition|tuisyen|akaun|account|my child|anak saya|year|darjah|tahun)\b",
+                candidate,
+                re.I,
+            )
+            and candidate.lower()
+            not in [
+                "my",
+                "anak",
+                "child",
+                "student",
+                "a",
+                "a child",
+                "my child",
+                "classes",
+                "tuition",
+                "a student",
+                "saya",
+                "year",
+                "darjah",
+                "tahun",
+            ]
+            and not any(x.isdigit() for x in candidate)
+        ):
             name = candidate.strip().title()
     # An active draft is not an intent. Questions and read-only requests must
     # never be interpreted as child details or silently refresh a proposal.
@@ -126,9 +136,9 @@ def extract(q, data, draft):
     )
     advice = bool(
         re.search(
-            r"\b(recommend(?:ation|ed)?|suggest|best|cheapest|affordable|suitable|"
+            r"\b(recommend(?:ation|ed)?|suggest(?:ions?)?|best|cheapest|affordable|suitable|"
             r"which (?:plan|package)|cadang(?:kan|an)?|sesuai|terbaik|termurah|"
-            r"paling murah|pakej mana|pakej apa)\b",
+            r"berbaloi|paling murah|pakej mana|pakej apa)\b",
             lower,
         )
         and (
@@ -148,7 +158,7 @@ def extract(q, data, draft):
         missing == "name"
         and not question
         and not advice
-        and not (year or subjects or plan)
+        and not (year or subjects or plan or explicit_registration)
         and re.fullmatch(r"[A-Za-z'’-]+(?: [A-Za-z'’-]+){0,3}", q)
         and not re.search(
             r"\b(hello|hi|hey|thanks|thank|okay|yes|no|help|please|stop|"
@@ -239,15 +249,20 @@ def consultation(q, data, preferences, booking=None, guest=False):
     """Answer browsing turns without a write-capable route and offer registration handoff."""
     lower = q.casefold()
     lang = retrieval.language(q) or preferences.get("language", "en")
-    if lower.strip(".!? ") in {
-        "salam",
-        "assalamualaikum",
-        "hai",
-        "terima kasih",
-        "baik",
-        "jumpa lagi",
-        "apa khabar",
-    }:
+    if (
+        conversation.SALAM.match(lower)
+        and not retrieval.language(q)
+        or lower.strip(".!? ")
+        in {
+            "salam",
+            "assalamualaikum",
+            "hai",
+            "terima kasih",
+            "baik",
+            "jumpa lagi",
+            "apa khabar",
+        }
+    ):
         lang = "ms"
     subject_choice = re.fullmatch(r"Y([1-6]) · (.+)", q)
     if subject_choice:
@@ -305,7 +320,19 @@ def consultation(q, data, preferences, booking=None, guest=False):
             lower,
         )
         if browsing_only:
-            intent = "overview"
+            return "overview", {}, lang, q
+        if re.search(
+            r"\b(?:am i (?:in my (?:acc|account)|signed in|logged in)|"
+            r"(?:my|parent) account (?:status|details)|saya (?:dah|sudah) (?:login|log masuk)|"
+            r"(?:register|create|open|daftar|buka)(?: an?| my| parent)? (?:account|akaun))\b",
+            lower,
+        ) or lower in {"/account", "/register", "my account", "akaun saya"}:
+            return ("register" if guest else "account"), {}, lang, q
+        topics = retrieval.topics(q)
+        if topics - {"registration"} or re.search(
+            r"\btidak (?:dapat|boleh) hadir\b", lower
+        ):
+            return "policy", {}, lang, q
         if intent in ("profiles", "status") or (
             intent == "register"
             and (booking or explicit or guest and fields.get("plan"))
@@ -324,7 +351,7 @@ def consultation(q, data, preferences, booking=None, guest=False):
             return "tutors", fields, lang, q
         if (
             not retrieval.topics(q)
-            and intent == "policy"
+            and not fields.get("subjects")
             and re.search(
                 r"\b(secondary school|secondary|sekolah menengah|primary school|primary|sekolah rendah)\b",
                 lower,
@@ -337,7 +364,7 @@ def consultation(q, data, preferences, booking=None, guest=False):
         if re.search(r"\b(how much|berapa harga|berapa sebulan|monthly cost)\b", lower):
             intent = (
                 "recommend"
-                if preferences.get("subjects") and not preferences.get("plan")
+                if fields.get("subjects") or preferences.get("subjects")
                 else "plans"
             )
         elif re.search(
@@ -346,7 +373,9 @@ def consultation(q, data, preferences, booking=None, guest=False):
         ):
             intent = "catalogue"
         elif (
-            re.search(r"\b(what|which|apa|senarai|list|offer)\b", lower)
+            re.search(
+                r"\b(what|which|apa|apakah|senarai|senaraikan|list|offer)\b", lower
+            )
             and re.search(r"\b(subjects?|subjek|mata pelajaran)\b", lower)
             and not fields.get("subjects")
             and intent == "catalogue"
@@ -355,20 +384,32 @@ def consultation(q, data, preferences, booking=None, guest=False):
         elif intent == "register" or intent == "policy" and fields.get("year"):
             intent = "catalogue"
         elif (
-            intent == "policy"
+            intent in ("policy", "catalogue")
+            and not fields.get("subjects")
+            and not fields.get("year")
             and re.search(r"\b(tuition|tuisyen|survey|browsing)\b", lower)
             and not retrieval.topics(q)
         ):
             intent = "overview"
-        # Common catalogue shortcuts already have an unambiguous local answer.
-        if lower in {
-            "show monthly plans and fees",
-            "what time?",
-            "how much per month?",
-            "what is the refund policy?",
-            "apakah polisi bayaran balik yuran?",
-        }:
+        # Don't let a probabilistic classification override an explicit request.
+        # Keep interpretation for dialects, translations and ambiguous turns.
+        if intent in {"plans", "recommend", "subjects", "overview"} or topics:
             return intent, fields, lang, query
+        if intent == "catalogue" and (
+            fields.get("year")
+            or len(fields.get("subjects", [])) > 1
+            or re.search(
+                r"\b(schedule|jadual|what time|what day|pukul berapa)\b", lower
+            )
+            or preferences.get("year")
+            and fields.get("subjects")
+        ):
+            return intent, fields, lang, query
+        if preferences.get("subjects") and re.search(
+            r"\b(suggest(?:ions?)?|recommend(?:ation)?|cadang(?:an|kan)?|berbaloi)\b",
+            lower,
+        ):
+            return "recommend", fields, lang, q
         interpreted = conversation.interpret(q, preferences, data)
         if interpreted:
             intent, lang, query = (
@@ -402,6 +443,24 @@ def route(ctx):
     browsing = draft.pop("consultation", {})
     fields = {}
     if re.fullmatch(r"/confirm [A-Za-z0-9_-]{16,64}", q):
+        action = "confirm"
+    elif lower.strip(".! ") in {"confirm", "sahkan"}:
+        # Plain text can only confirm the immediately preceding proposal on
+        # this channel. The original token and deadline are still validated.
+        last = ctx["db"].scalar(
+            select(Turn)
+            .filter_by(conversation=ctx["chat"].id)
+            .order_by(Turn.created_at.desc())
+            .limit(1)
+        )
+        check(
+            draft.get("code")
+            and last
+            and last.mode in ("register", "resume")
+            and last.channel == ctx["channel"],
+            "Review the latest booking before confirming. Use /resume.",
+        )
+        q = "/confirm " + draft["code"]
         action = "confirm"
     elif lower == "/review":
         check(draft.get("code"), "No booking proposal to review.")
@@ -463,10 +522,14 @@ def route(ctx):
                 q=query,
                 language=language,
             )
-        if action == "register" and not draft:
-            draft = preferences_from(browsing)
+        if action == "register" and re.search(
+            r"\b(register|enrol[l]?|daftar(?:kan)?|sign up|book)\b", lower
+        ):
+            # Only /resume imports browsing choices into a new enrolment.
+            draft = {}
     return {
         "route": action,
+        "q": q,
         "ms": ms,
         "fields": fields,
         "state": dict(draft),
@@ -509,7 +572,7 @@ def recommendation(ctx):
     )
     counts = "one two three four five six".split()
     malay_counts = "satu dua tiga empat lima enam".split()
-    if count_match and not fields.get("subjects"):
+    if count_match and not extract(ctx["q"], data, {})[1].get("subjects"):
         subjects = []
     count = len(subjects)
     if count_match:
@@ -604,8 +667,8 @@ def read(ctx):
         if year:
             return reply(
                 ctx,
-                f"For Year {year}, you can explore {subjects}. Which subject interests you?",
-                f"Untuk Darjah {year}, ada {subjects}. Berminat dengan subjek mana?",
+                f"For Year {year}, you can explore {subjects}. Which subjects interest you? You can type several together, like Mathematics and English.",
+                f"Untuk Darjah {year}, ada {subjects}. Nak subjek mana? Boleh taip beberapa sekali, contohnya Matematik dan Sains.",
                 subject_choices=[
                     f"Y{year} · " + s["malay" if ctx["ms"] else "name"]
                     for s in data["subjects"]
@@ -617,6 +680,18 @@ def read(ctx):
             f"You can explore {subjects}. Which school year are you looking for?",
             f"Antara subjek yang ditawarkan ialah {subjects}. Nak tengok kelas untuk darjah berapa?",
             year_choices=sorted({c["year"] for c in data["classes"]}),
+        )
+    if action == "account":
+        return reply(
+            ctx,
+            f"You're signed in as {user.name}. You can enrol a child, view your children or check payment status here.",
+            f"Anda dah log masuk sebagai {user.name}. Boleh daftar anak, semak profil anak atau status bayaran di sini.",
+        )
+    if action == "welcome" and conversation.SALAM.match(ctx["q"]):
+        return reply(
+            ctx,
+            "How can I help with tuition today?",
+            "Saya pembantu AI EduFlow. Nak tanya tentang kelas atau yuran?",
         )
     if action == "welcome" and ctx["state"].get("greetings", 0) > 1:
         if ctx["state"]["greetings"] % 2 == 0:
@@ -786,31 +861,32 @@ def prepare(ctx):
         state.pop("name", None)
         return prompt("name", "What is your child’s name?", "Siapakah nama anak anda?")
     matched = [s for s in family if s.name.casefold() == state["name"].casefold()]
-    if len(matched) == 1 and "year" not in state:
-        state["year"] = matched[0].year
     if not state.get("year"):
         return prompt("year", "Which school year (1–6)?", "Darjah berapa (1–6)?")
     if not state.get("subjects"):
         return prompt(
             "subjects",
-            "Which subjects? " + ", ".join(x["name"] for x in d["subjects"]),
-            "Subjek apa? " + ", ".join(x["malay"] for x in d["subjects"]),
+            "Which subjects? Type one or more together, e.g. Mathematics and English.\n"
+            + ", ".join(x["name"] for x in d["subjects"]),
+            "Subjek apa? Boleh taip beberapa sekali, contohnya Matematik dan Sains.\n"
+            + ", ".join(x["malay"] for x in d["subjects"]),
         )
     options = eligible_plans(d, state["subjects"], len(state["subjects"]))
     package = next((p for p in options if p["id"] == state.get("plan")), None)
     if not package:
+        count = len(state["subjects"])
         text = ", ".join(f"{p['name']} (RM {p['price']})" for p in options)
         best = options[0] if options else None
         return prompt(
             "plan",
             (
-                f"Recommended: {best['name']} (RM {best['price']}/month). Choose a plan: "
+                f"Recommended: {best['name']} (RM {best['price']}/month). It’s the lowest-priced fit for {count} subject(s) and covers up to {best['limit']}. Choose a plan: "
                 + text
                 if best
                 else "No eligible plan. Please revise the subjects."
             ),
             (
-                f"Cadangan: {best['name']} (RM {best['price']}/bulan). Pilih pakej: "
+                f"Cadangan: {best['name']} (RM {best['price']}/bulan). Ini pilihan paling murah untuk {count} subjek dan meliputi sehingga {best['limit']} subjek. Pilih pakej: "
                 + text
                 if best
                 else "Tiada pakej layak. Sila tukar subjek."
@@ -992,9 +1068,11 @@ def respond(db, user, q, channel="web"):
         db.add(chat)
         db.flush()
     outcome = agent.invoke(
-        {"user": user, "db": db, "q": q.strip(), "chat": chat}, {"recursion_limit": 6}
+        {"user": user, "db": db, "q": q.strip(), "chat": chat, "channel": channel},
+        {"recursion_limit": 6},
     )
     result = conversation.localize(outcome["result"], outcome.get("language"))
+    result = conversation.greet(result, q)
     turn = Turn(
         conversation=chat.id,
         channel=channel,

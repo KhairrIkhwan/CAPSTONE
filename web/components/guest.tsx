@@ -181,7 +181,7 @@ export default function Guest({config, openPortal, initialForm}: {
   if (parent) return <>
     {needsClaim && <Button onClick={() => enterChat(parent)}>Retry transferring my tuition choices</Button>}
     <ParentChat user={parent} config={config} onReset={() => setItems([])}
-      previous={items.map((item, i) => <div key={i} className="exchange"><div>{item.question}</div><p>{item.answer}</p>
+      previous={items.map((item, i) => <div key={i} className="exchange"><div>{item.question}</div><p className="whitespace-pre-wrap">{item.answer}</p>
         {item.citations.map((c,j) => <details key={j}><summary>[{j+1}] {c.title}</summary><p>{c.text}</p></details>)}</div>)}
       onLogout={() => { sessionStorage.removeItem("chat-parent-id"); setParent(undefined); setItems([]); cancelRegistration(); setChatLogin(false); setNeedsClaim(false); }}/>
   </>;
