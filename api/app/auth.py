@@ -3,7 +3,7 @@
 import os
 import secrets
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, TypeAlias
 
 import jwt
 from authlib.integrations.starlette_client import OAuth
@@ -149,7 +149,7 @@ def current(request: Request, db: DB):
     raise HTTPException(401, "Sign in to continue")
 
 
-Actor = Annotated[User, Depends(current)]
+Actor: TypeAlias = Annotated[User, Depends(current)]
 
 
 def require(*roles):
@@ -184,7 +184,7 @@ def save(db, user):
 
 
 @router.post("/register", status_code=201)
-def register(data: Register, db: DB, response: Response):
+def register(data: Register, db: DB, response: Response, chat: bool = False):
     """Create a parent account and require email verification outside demo mode."""
     throttle("register:" + data.email.lower(), 5)
     user = User(
@@ -199,13 +199,13 @@ def register(data: Register, db: DB, response: Response):
             raise HTTPException(409, "Email already registered")
         if existing:
             user = existing
-        send_verification(user, data)
+        send_verification(user, data, chat)
         return {"verify": True}
     save(db, user)
     return issue(user, response)
 
 
-def send_verification(user, data):
+def send_verification(user, data, chat=False):
     """Email a short-lived verification link and store its pending account data."""
     import json
     import smtplib
@@ -220,8 +220,13 @@ def send_verification(user, data):
         message.set_content(
             "If you registered on EduFlow, open this link within 15 minutes to verify your address: "
             + origin
-            + "/#verify="
+            + ("/chat#verify=" if chat else "/#verify=")
             + code
+            + (
+                "\nYou can also paste this verification link into your original tuition chat."
+                if chat
+                else ""
+            )
         )
         with smtplib.SMTP(
             os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT", "587")), timeout=10

@@ -182,19 +182,66 @@ test("anonymous web consultation before parent registration", async ({page}) => 
   await expect(page.getByText("Guest tuition assistant")).toBeVisible();
   await page.getByRole("button", {name: "Show monthly plans and fees"}).click();
   await expect(page.getByText(/Basic.*RM 120/)).toBeVisible();
-  await page.getByRole("button", {name: "Ready to register?"}).click();
-  await expect(page.getByText("What is your full name?")).toBeVisible();
-  await page.getByLabel("Full name", {exact: true}).fill("Guest Browser");
-  await page.getByRole("button", {name: "Send guest message"}).click();
-  await page.getByLabel("Email", {exact: true}).fill("guest" + Date.now() + "@example.org");
-  await page.getByRole("button", {name: "Send guest message"}).click();
+  await page.goto("/chat");
+  const url = page.url();
+  const email = "guest" + Date.now() + "@example.org";
   const password = "GuestPass_" + Date.now();
+  const attempts: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().includes("/api/")) {
+      const body = request.postData() || "";
+      if (body.includes(password)) attempts.push(new URL(request.url()).pathname);
+    }
+  });
+  const submit = page.getByRole("button", {name: "Send guest message"});
+  async function reply(field: string, value: string) {
+    await page.getByLabel(field, {exact: true}).fill(value);
+    await submit.click();
+  }
+  await reply("Guest message", "List classes for Year 5 Mathematics");
+  await expect(page.locator(".exchange").last()).toContainText("Y5");
+  await reply("Guest message", "I would like to register");
+  await expect(page.getByRole("button", {name: "Continue browsing"})).toBeVisible();
+  await expect(page.getByLabel("Full name", {exact: true})).toHaveCount(0);
+  await page.getByRole("button", {name: "Register here in chat"}).click();
+  await reply("Full name", "Guest Browser");
+  await reply("Email", email);
+  await expect(page.getByText(email, {exact: true})).toBeVisible();
+  await expect(page.getByText("Guest Browser", {exact: true})).toBeVisible();
   await expect(page.getByLabel("Password", {exact: true})).toHaveAttribute("type", "password");
-  await page.getByLabel("Password", {exact: true}).fill(password);
+  await reply("Password", password);
+  await expect(page.getByLabel("Confirm password", {exact: true})).toHaveAttribute("type", "password");
+  await reply("Confirm password", password + "wrong");
+  await expect(page.getByRole("alert").filter({hasText:"match"})).toBeVisible();
+  await reply("Password", password);
+  await reply("Confirm password", password);
+  await expect(page.getByRole("region", {name: "Registration summary"})).toContainText(email);
+  expect(attempts).toEqual([]);
   await expect(page.getByText(password, {exact: true})).toHaveCount(0);
-  await page.getByRole("button", {name: "Send guest message"}).click();
-  await expect(page.getByText("Parent portal")).toBeVisible();
-  await expect(page.getByRole("heading", {name: "AI assistant"})).toBeVisible();
+  await page.getByRole("button", {name: "Confirm account creation"}).click();
+  await expect(page.getByText("Signed in as Guest Browser", {exact: false})).toBeVisible();
+  expect(attempts).toEqual(["/api/v1/auth/register"]);
+  expect(page.url()).toBe(url);
+  await expect(page.locator(".exchange").first()).toContainText("List classes for Year 5 Mathematics");
+  await page.getByRole("button", {name: "/resume", exact:true}).click();
+  const input = page.getByLabel("Message", {exact:true});
+  await expect(page.locator(".exchange").last()).toContainText("name");
+  await input.fill("GuestChild");
+  await page.getByRole("button", {name: "Send", exact:true}).click();
+  await input.fill("Basic");
+  await page.getByRole("button", {name: "Send", exact:true}).click();
+  await expect(page.getByRole("timer")).toBeVisible();
+  await page.getByRole("button", {name: "Confirm booking"}).click();
+  await page.getByRole("button", {name: "Continue to payment"}).click();
+  await page.getByRole("button", {name: /Simulate payment ·/}).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", {name: "Download receipt"}).click();
+  expect((await download).suggestedFilename()).toMatch(/receipt\.pdf$/);
+  expect(page.url()).toBe(url);
+  await page.getByRole("button", {name: "Sign out"}).click();
+  await expect(page.getByText("Guest tuition assistant")).toBeVisible();
+  await expect(page.getByText(email, {exact: true})).toHaveCount(0);
+
 });
 
 test("shareable public chat remains accessible even with an existing portal session", async ({page}) => {
@@ -249,4 +296,31 @@ test("guest explores Year 5 and compares plans with quick replies", async ({page
   await page.getByRole("button", {name: "Compare plans"}).click();
   const reply = page.locator(".exchange").last();
   for (const plan of ["Basic", "Plus", "Complete"]) await expect(reply).toContainText(plan);
+});
+
+test("guest can edit or cancel the registration summary", async ({page}) => {
+  await page.goto("/chat");
+  let submitted = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().includes("/auth/register")) submitted++;
+  });
+  const send = page.getByRole("button", {name:"Send guest message"});
+  await page.getByRole("button", {name:"Ready to register?"}).click();
+  await page.getByRole("button", {name:"Continue browsing"}).click();
+  await expect(page.getByLabel("Guest message", {exact:true})).toBeEnabled();
+  await page.getByRole("button", {name:"Ready to register?"}).click();
+  await page.getByRole("button", {name:"Register here in chat"}).click();
+  for (const [field, value] of [
+    ["Full name", "Edit Parent"], ["Email", "edit@example.org"],
+    ["Password", "Temporary123"], ["Confirm password", "Temporary123"],
+  ]) {
+    await page.getByLabel(field, {exact:true}).fill(value);
+    await send.click();
+  }
+  await page.getByRole("button", {name:"Edit details"}).click();
+  await expect(page.getByLabel("Full name", {exact:true})).toHaveValue("Edit Parent");
+  await page.getByRole("button", {name:"Cancel registration"}).click();
+  await expect(page.getByLabel("Guest message", {exact:true})).toBeEnabled();
+  await expect(page.getByRole("button", {name:"Confirm account creation"})).toHaveCount(0);
+  expect(submitted).toBe(0);
 });

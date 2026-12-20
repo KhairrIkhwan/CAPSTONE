@@ -26,7 +26,11 @@ def consult(db, key, question):
     if not q:
         return dict(answer="Enter a tuition question.", mode="guest", citations=[])
     if conversation.sensitive(q):
-        return {**conversation.protected(), "registration": True}
+        return {
+            **conversation.protected(),
+            "question": "[private]",
+            "registration": True,
+        }
     draft = json.loads(cache.get("guest:draft:" + key) or "{}")
     data = catalogue(db)
     lower = q.casefold()
@@ -98,9 +102,9 @@ def consult(db, key, question):
         ctx["route"] = "plans"
         return {**assistant.read(ctx)["result"], "registration": True}
     answer = (
-        "Daftar atau log masuk akaun ibu bapa untuk meneruskan. Jangan hantar kata laluan atau butiran anak dalam chat."
+        "Nak daftar di sini, guna laman web, log masuk, atau terus tengok kelas?"
         if ms
-        else "You can continue securely with a parent account. Please keep passwords and student details out of chat."
+        else "How would you like to continue with your parent account? You can also keep browsing."
     )
     return dict(answer=answer, mode="registration", citations=[], registration=True)
 

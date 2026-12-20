@@ -13,5 +13,6 @@ export default function PublicChat() {
     api<Config>("config").then(setConfig).catch(e => setError(e.message));
   }, []);
   if (!config) return <main className="p-8" role="status">{error || "Loading tuition assistant…"}</main>;
-  return <Guest config={config} complete={() => location.replace("/")} />;
+  // Only an explicitly selected website form or demo workspace opens the portal.
+  return <Guest config={config} openPortal={() => location.assign("/")} />;
 }

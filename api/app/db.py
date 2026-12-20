@@ -2,7 +2,7 @@
 
 import os
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, TypeAlias
 from uuid import uuid4
 
 from fastapi import Depends
@@ -46,4 +46,4 @@ def session():
         yield db
 
 
-DB = Annotated[Session, Depends(session)]
+DB: TypeAlias = Annotated[Session, Depends(session)]

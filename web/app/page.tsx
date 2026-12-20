@@ -105,7 +105,7 @@ export default function Page() {
       if (location.hash.startsWith("#telegram=")) {
         localStorage.setItem("telegram-guest-link", location.hash.slice(10));
         history.replaceState(null, "", "/");
-        setInitialForm("register");
+        setInitialForm(authMode === "login" ? "login" : "register");
       } else if (location.hash === "#register" || location.hash === "#login") {
         setInitialForm(location.hash === "#register" ? "register" : "login");
       }
@@ -284,7 +284,7 @@ export default function Page() {
       <Guest
         config={config}
         initialForm={initialForm}
-        complete={() => {
+        openPortal={() => {
           localStorage.removeItem("signed-out");
 
           location.reload();

@@ -19,12 +19,16 @@ export default function Assistant({
   refresh,
   pay,
   pending,
+  previous,
+  onReset,
 }: {
   staff: boolean;
   config: Config;
   refresh: () => Promise<void>;
   pay: (s: string) => void;
   pending: string[];
+  previous?: React.ReactNode;
+  onReset?: () => void;
 }) {
   // Confirmation state is mirrored from the server so refreshes and multiple channels stay consistent.
   const [followups, setFollowups] = useState<string[]>([]);
@@ -87,6 +91,7 @@ export default function Assistant({
       if (question === "/reset") {
         await api("chat/reset", {});
         setFollowups([]);
+        onReset?.();
       } else {
         const result = await api("chat/messages", { question });
         setFollowups(result.choices || []);
@@ -118,6 +123,7 @@ export default function Assistant({
         </Button>
       </div>
       <div className="flex-1 p-5 overflow-y-auto">
+        {previous}
         {!items.length && (
           <div className="intro">
             <Sparkles className="text-primary mx-auto" size={38} />

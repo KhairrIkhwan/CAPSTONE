@@ -455,6 +455,11 @@ def test_smtp_link_and_demo_guard(monkeypatch):
     }
     assert c.post(A + "auth/register", json=account).json() == {"verify": True}
     assert c.get(A + "workspace").status_code == 401
+    chat_account = {**account, "email": secrets.token_hex(8) + "@example.com"}
+    assert c.post(A + "auth/register?chat=true", json=chat_account).json() == {
+        "verify": True
+    }
+    assert "/chat#verify=" in messages[1] and "/chat#verify=" not in messages[0]
     code = messages[0].split("#verify=")[1].strip()
     assert c.post(A + "auth/verify", json={"code": code}).json()["role"] == "parent"
     assert c.post(A + "auth/verify", json={"code": code}).status_code == 400
@@ -1109,7 +1114,25 @@ def test_telegram_guest_link_requires_authenticated_parent_and_chat_confirmation
     }
     with Session(engine) as db:
         integrations.process(guest_update, db)
-    code = sent[-1][2][0]["url"].split("=")[1]
+    assert {b["text"] for b in sent[-1][2]} == {
+        "Register here in chat",
+        "Register on website",
+        "I already have an account",
+        "Continue browsing",
+    }
+    with Session(engine) as db:
+        integrations.process(
+            {
+                "update_id": cid - 1,
+                "callback_query": {
+                    "from": {"id": cid},
+                    "message": guest_update["message"],
+                    "data": "/signin",
+                },
+            },
+            db,
+        )
+    code = sent[-1][2][0]["url"].split("#telegram=")[1]
     anonymous = TestClient(app, headers={"x-eduflow": "1"})
     assert (
         anonymous.post(A + "telegram/guest-link", json={"code": code}).status_code
@@ -1215,7 +1238,8 @@ def test_telegram_guest_to_paid_enrolment_and_receipt(monkeypatch):
     assert "Y6" in sent[-1][0]
     message("Basic", 1)
     assert sent[-1][1]
-    code = sent[-1][1][0]["url"].split("=")[1]
+    message("/website", 41, True)
+    code = sent[-1][1][0]["url"].split("#telegram=")[1]
     email, password = secrets.token_hex(8) + "@example.org", secrets.token_hex(12)
     assert c.post(
         A + "auth/register",
@@ -1293,6 +1317,9 @@ def test_telegram_conversational_demo_registration(monkeypatch):
     message("List classes for Year 6, English", 1)
     message("Basic", 2)
     message("/register", 3)
+    assert "How would you like" in sent[-1]
+    assert not cache.exists("telegram:registration:" + str(cid))
+    message("/register_here", 30)
     assert "full name" in sent[-1]
     message("Demo Chat Parent", 4)
     assert "email" in sent[-1]
@@ -1308,6 +1335,32 @@ def test_telegram_conversational_demo_registration(monkeypatch):
         {"chat_id": str(cid), "message_id": 6},
         {"chat_id": str(cid), "message_id": 7},
     ]
+    assert "Repeat" in sent[-1]
+    raw = cache.get("telegram:registration:" + str(cid))
+    assert password not in raw and "password_hash" in raw
+    message("/password mismatch-example", 11)
+    assert "match" in sent[-1] and "password_hash" not in cache.get(
+        "telegram:registration:" + str(cid)
+    )
+    message("/password " + password, 12)
+    message("/password " + password, 13)
+    assert email in sent[-1] and "Demo Chat Parent" in sent[-1]
+    with Session(engine) as db:
+        assert not db.scalar(select(User).filter_by(email=email))
+    nonce = json.loads(cache.get("telegram:registration:" + str(cid)))["nonce"]
+    message("/edit_registration", 15)
+    assert "full name" in sent[-1] and "password_hash" not in cache.get(
+        "telegram:registration:" + str(cid)
+    )
+    message("/create_" + nonce, 16)
+    with Session(engine) as db:
+        assert not db.scalar(select(User).filter_by(email=email))
+    message("Demo Chat Parent", 17)
+    message(email, 18)
+    message("/password " + password, 19)
+    message("/password " + password, 20)
+    nonce = json.loads(cache.get("telegram:registration:" + str(cid)))["nonce"]
+    message("/create_" + nonce, 14)
     assert "Parent account created" in sent[-1]
     assert all(password not in text for text in sent)
     assert not cache.exists("telegram:registration:" + str(cid))
@@ -1557,9 +1610,29 @@ def test_telegram_start_discards_guest_registration_and_context(monkeypatch):
         return sent[-1]
 
     assert "Year 5" in send("Browse Year 5")
-    assert "full name" in send("/register")
+    assert "How would you like" in send("/register")
+    assert "full name" in send("/register_here")
     assert "AI tuition assistant" in send("/start")
     assert not integrations.cache.get("telegram:registration:" + str(cid))
     reply = send("Hi, I would like to know more about your tuition services.")
     assert "Year 5" not in reply
     assert "which school year" in reply.lower()
+
+
+def test_telegram_real_accounts_use_website_and_cancel_clears_demo_draft(monkeypatch):
+    cid = str(secrets.randbelow(10**11))
+    key = "telegram:registration:" + cid
+    with Session(engine) as db:
+        assert "full name" in integrations.demo_registration(
+            db, cid, "/register_here", {}
+        )
+        assert "cancelled" in integrations.demo_registration(db, cid, "/cancel", {})
+        assert not integrations.cache.exists(key)
+        monkeypatch.setenv("DEMO_MODE", "false")
+        assert "How would you like" in integrations.demo_registration(
+            db, cid, "/register", {}
+        )
+        assert "website" in integrations.demo_registration(
+            db, cid, "/register_here", {}
+        )
+        assert not integrations.cache.exists(key)

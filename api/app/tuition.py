@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 from datetime import timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeAlias
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -30,11 +30,11 @@ from .models import (
 )
 
 router = APIRouter(tags=["Tuition"])
-Staff = Annotated[User, Depends(require("admin", "super_admin"))]
-Super = Annotated[User, Depends(require("super_admin"))]
-Parent = Annotated[User, Depends(require("parent"))]
+Staff: TypeAlias = Annotated[User, Depends(require("admin", "super_admin"))]
+Super: TypeAlias = Annotated[User, Depends(require("super_admin"))]
+Parent: TypeAlias = Annotated[User, Depends(require("parent"))]
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-Name = Annotated[
+Name: TypeAlias = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=2, max_length=70)
 ]
 ACTIVE = ["PENDING_PAYMENT", "CONFIRMED"]
