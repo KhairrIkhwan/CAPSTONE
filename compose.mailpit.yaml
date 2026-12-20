@@ -1,0 +1,13 @@
+# Optional, local-only demo inbox. No credentials and no outbound mail relay.
+services:
+  mailpit:
+    image: axllent/mailpit:v1.27.0
+    ports:
+      - "127.0.0.1:8025:8025"
+  api:
+    environment:
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: reminders@eduflow.invalid
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""

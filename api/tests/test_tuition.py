@@ -1703,3 +1703,85 @@ def test_web_and_telegram_follow_the_same_survey_and_booking(monkeypatch):
     assert booking["status"] == "PENDING_PAYMENT"
     assert booking["snapshot"]["name"] == "Hana"
     assert len(booking["snapshot"]["classes"]) == 2
+
+
+def test_renewal_calendar_and_automatic_delivery(monkeypatch):
+    from datetime import datetime
+
+    from app import renewals
+
+    jan = datetime(2028, 1, 31, 1, tzinfo=renewals.MYT)
+    assert renewals.period_end(jan) == jan.replace(month=2, day=29)
+    assert renewals.period_end(jan.replace(month=12)).year == 2029
+    c = login()
+    ref = book(c)["reference"]
+    assert c.post(A + f"payments/{ref}/simulate").is_success
+    sent = []
+
+    def capture(e, row, address):
+        sent.append((e.reference, address))
+        return "sent"
+
+    monkeypatch.setattr(renewals, "send_email", capture)
+    with Session(engine) as db:
+        e = db.scalar(integrations.select(Enrolment).filter_by(reference=ref))
+        due = renewals.period_end(e.confirmed) - renewals.LEAD
+        renewals.enqueue(db, due - timedelta(seconds=1))
+        assert not workspace(c)["renewals"]
+        for _ in range(2):
+            renewals.enqueue(db, due)
+            renewals.deliver(db, due)
+    assert [x for x in sent if x[0] == ref] == [
+        (ref, c.get(A + "auth/me").json()["email"])
+    ]
+    assert len(workspace(c)["renewals"]) == 1
+    assert (
+        len(
+            [
+                n
+                for n in workspace(c)["notifications"]
+                if "Continue next month" in n["message"]
+            ]
+        )
+        == 1
+    )
+
+
+def test_manual_and_demo_reminders_are_scoped_and_independent(monkeypatch):
+    from app import renewals
+
+    admin = login("admin")
+    c = login()
+    other = login()
+    ref = book(c)["reference"]
+    path = A + f"renewals/{ref}/"
+    assert c.post(path + "notify").status_code == 403
+    assert admin.post(path + "notify").status_code == 409
+    assert c.post(A + f"payments/{ref}/simulate").is_success
+    before = workspace(c)
+    with monkeypatch.context() as m:
+        m.setenv("DEMO_MODE", "false")
+        assert admin.post(path + "notify?test=true").status_code == 403
+    at = now()
+    monkeypatch.setattr(renewals, "now", lambda: at)
+    assert admin.post(path + "notify?test=true").is_success
+    assert admin.post(path + "notify?test=true").status_code == 409
+    assert c.post(path + "reply?test=true&decision=continue").status_code == 409
+    with Session(engine) as db:
+        renewals.enqueue(db, at + timedelta(seconds=179))
+        assert not workspace(c)["renewals"]
+        renewals.enqueue(db, at + timedelta(minutes=3))
+        assert workspace(c)["renewals"][0]["test"]
+    assert other.post(path + "reply?test=true&decision=continue").status_code == 404
+    assert c.post(path + "reply?test=true&decision=stop").is_success
+    assert admin.post(path + "notify").is_success
+    assert admin.post(path + "notify").status_code == 409
+    assert not workspace(other)["renewals"]
+    assert c.post(path + "reply?decision=continue").is_success
+    assert {
+        r["test"]: r["decision"]
+        for r in workspace(admin)["renewals"]
+        if r["reference"] == ref
+    } == {True: "stop", False: "continue"}
+    for key in ("payments", "enrolments"):
+        assert workspace(c)[key] == before[key]

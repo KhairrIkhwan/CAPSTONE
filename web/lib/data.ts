@@ -141,6 +141,15 @@ export type Data = {
     paid_at?: string;
     channel: string;
   }[];
+  renewals: {
+    reference: string;
+    end: string;
+    test: boolean;
+    decision: "continue" | "stop" | null;
+    due?: string;
+    notified?: string | null;
+    email_status?: string;
+  }[];
   notifications: {
     id: string;
     message: string;

@@ -328,3 +328,20 @@ test("guest can edit or cancel the registration summary", async ({page}) => {
   await expect(page.getByRole("button", {name:"Confirm account creation"})).toHaveCount(0);
   expect(submitted).toBe(0);
 });
+
+test("admin reminders appear on the correct parent's home page", async ({ page }) => {
+  await page.locator(".demo").click();
+  await page.getByRole("button", {name: "Admin", exact: true}).click();
+  await page.getByText("Enrolments", { exact: true }).first().click();
+  const panel = page.getByRole("region", { name: "Subscription renewals" });
+  await panel.getByLabel("Filter renewals").fill("Nadia Rahman");
+  await panel.getByRole("button", { name: "Schedule 3-min test" }).first().click();
+  await expect(panel.getByText("Test", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Send reminder" }).first().click();
+  await expect(panel.getByText(/Portal notified/)).toBeVisible();
+  await page.locator(".demo").click();
+  await page.getByRole("button", { name: "Parent", exact: true }).click();
+  await expect(panel.getByText("Test", {exact:true})).toHaveCount(0);
+  await panel.getByRole("button", { name: "Continue next month" }).click();
+  await expect(panel.getByText("Preference · Continue next month")).toBeVisible();
+});

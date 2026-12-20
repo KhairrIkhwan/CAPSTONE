@@ -238,3 +238,20 @@ class Ticket(Owned):
     __tablename__ = "tickets"
     question: Mapped[str]
     reply: Mapped[str | None]
+
+
+class RenewalReminder(Record):
+    """Separate real subscription decisions from short, demo-only reminders."""
+
+    __tablename__ = "renewal_reminders"
+    enrolment: Mapped[str] = mapped_column(
+        ForeignKey("enrolments.id", ondelete="CASCADE")
+    )
+    test: Mapped[bool]
+    due: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    notified: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_status: Mapped[str] = mapped_column(default="scheduled")
+    attempts: Mapped[int] = mapped_column(default=0)
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision: Mapped[str | None]
+    __table_args__ = (UniqueConstraint("enrolment", "test"),)

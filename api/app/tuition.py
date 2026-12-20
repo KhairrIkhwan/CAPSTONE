@@ -616,7 +616,10 @@ def dashboard(user: Staff, db: DB):
 @router.get("/workspace")
 def workspace(user: Actor, db: DB):
     """Assemble the caller's portal data with staff-only sections scoped by role."""
+    from .renewals import overview
+
     staff = user.role != "parent"
+    records = enrolments(user, db)
     notes = db.scalars(
         select(Notification)
         .filter_by(owner=user.id)
@@ -629,7 +632,8 @@ def workspace(user: Actor, db: DB):
     return {
         **catalogue(db, staff),
         "students": students_for(db, user),
-        "enrolments": enrolments(user, db),
+        "enrolments": records,
+        "renewals": overview(db, records, staff),
         "payments": [
             {k: v for k, v in asdict(x).items() if k not in ("checkout", "url")}
             for x in db.scalars(pays)
