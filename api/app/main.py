@@ -24,6 +24,7 @@ from . import (
     integrations,
     library,
     payments,
+    renewals,
     retrieval,
     tuition,
 )
@@ -45,11 +46,16 @@ async def lifespan(app):
             )
     cache.ping()
     cache.incr("catalogue_version")
-    task = asyncio.create_task(maintenance())
+    tasks = [
+        asyncio.create_task(maintenance(sweep, 20)),
+        asyncio.create_task(maintenance(renewals.sweep, 5)),
+    ]
     try:
         yield
     finally:
-        task.cancel()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         engine.dispose()
 
 
@@ -60,16 +66,14 @@ def sweep():
         integrations.deliver(db)
 
 
-async def maintenance():
+async def maintenance(job, interval):
     """Run the synchronous maintenance sweep off the event loop at intervals."""
     while True:
         try:
-            await asyncio.to_thread(sweep)
+            await asyncio.to_thread(job)
         except Exception:
-            logger.error(
-                "Tuition maintenance failed. Check Redis, PostgreSQL or Telegram connectivity."
-            )
-        await asyncio.sleep(20)
+            logger.exception("Maintenance failed in %s", job.__module__)
+        await asyncio.sleep(interval)
 
 
 app = FastAPI(
@@ -86,7 +90,16 @@ app.add_middleware(
     https_only=auth.secure,
     max_age=600,
 )
-for module in [auth, tuition, payments, library, integrations, assistant, guest]:
+for module in [
+    auth,
+    tuition,
+    payments,
+    library,
+    integrations,
+    assistant,
+    guest,
+    renewals,
+]:
     app.include_router(module.router, prefix="/api/v1")
 
 

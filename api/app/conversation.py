@@ -220,9 +220,24 @@ SOCIAL = {
 }
 
 
+SALAM = re.compile(
+    r"^(?:salam|ass?alam(?:u?\s*[‘’']?alaikum)?|aslm|ass?lmkm|slm)\b",
+    re.I,
+)
+
+
+def greet(result, question):
+    """Return the greeting even when the first message includes a question."""
+    if SALAM.match(question.strip()):
+        return {**result, "answer": "Waalaikumussalam 😊 " + result["answer"]}
+    return result
+
+
 def social(question):
     """Recognize greetings and conversational turns outside tuition tasks."""
     q = re.sub(r"[.!?,\s]+$", "", question.casefold()).strip()
+    if SALAM.fullmatch(q):
+        return "welcome"
     for intent, pattern in (
         (
             "welcome",

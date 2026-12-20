@@ -40,6 +40,7 @@ import {
   CatalogueForm,
   Entry,
 } from "@/components/forms";
+import Renewals from "@/components/renewals";
 import Assistant from "@/components/assistant";
 import Guest from "@/components/guest";
 import { Button } from "@/components/ui/button";
@@ -496,6 +497,9 @@ export default function Page() {
           )}
           {error && !modal && <p role="alert">{error}</p>}
           {/* Families and staff receive different home panels and staff-only tools. */}
+          {((home && !admin) || view === "Enrolments") && (
+            <Renewals data={data} admin={admin} demo={config.demo} busy={busy} run={run} />
+          )}
           {home && admin && <Overview data={data} go={go} show={show} />}
           {!admin && (home || view === "Schedule") && (
             <Family {...familyProps} full={!home} />

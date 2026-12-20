@@ -88,3 +88,34 @@ For the secure form alternative (required for non-demo Telegram registration), t
 Use an HTTPS PUBLIC_URL accessible by the customer's device for Telegram registration and Stripe. For local-only development, paste the bot's local link into a browser on the computer hosting EduFlow. Email verification requires SMTP, and must complete in the same browser (or sign in again in the original browser). Existing webhook or polling configuration remains required.
 
 Public RAG is opt-in: administrators must check "Also publish to anonymous guest chat" on approved knowledge articles. Existing family/staff articles remain private; only exact synthetic seed guides become public in demo mode. No database migration is required. The shared catalogue exposes active tuition offerings; guest endpoints cannot read or create student, booking, account or payment records. Production payment remains outside the capstone's sandbox scope.
+
+### Chat booking and renewal reminders
+
+A signed-in parent can send the following messages individually in web chat or Telegram.
+
+1. I want to register my child for tuition.
+2. Hana
+3. Year 5
+4. Mathematics and English
+5. Basic
+6. Confirm
+
+A new request starts a fresh booking. Use `/resume` to reuse a draft. Type several subjects together in English or Malay. Check the name, year, class times and amount before confirming. Plain-text confirmation applies only to the latest summary in the same channel within five minutes. Payment is separate. Select **Continue to payment** to open the web dialog or review the demo amount in Telegram.
+
+#### Three-minute demo in Windows CMD
+
+Use a demo database with `DEMO_MODE=true`. From the repository root run the command below to capture outgoing mail locally in Mailpit. This override replaces SMTP settings for this demo stack.
+
+```cmd
+docker compose -f compose.yaml -f compose.mailpit.yaml up -d --build --wait
+```
+
+1. Open http://localhost:3001 and sign in as an admin. Go to **Enrolments → Subscription renewals**. Search for a parent or booking reference with a confirmed payment. The demo parent Nadia has sample subscriptions in a fresh database.
+2. Click **Schedule 3-min test** once. Keep the API running. The background worker checks due reminders every five seconds. You can leave the page.
+3. After three minutes open http://localhost:8025 to check for a single email marked **[TEST]**. Sign in as that parent and check **Home**, **Enrolments** and the notification bell. Open pages refresh within 30 seconds when visible. A page reload refreshes immediately.
+4. Choose **Continue next month** or **Stop after this month**. Check the test preference on the admin page. Tests never change the billing period or the actual renewal decision.
+5. **Send reminder** posts the real portal prompt immediately and queues email. It replaces the automatic reminder for this period. Staff can resend after 24 hours if the parent has not replied.
+
+A subscription ends one calendar month after payment confirmation in Malaysia time. Dates clamp to the last day of the next month. The automatic reminder is due seven days before that time. Completed and expired subscriptions are skipped. Responses record intent only. They do not renew seats, charge a card or cancel the current month.
+
+For external delivery, use a verified parent address and set `PUBLIC_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER` and `SMTP_PASSWORD` in the private environment. The SMTP server must support STARTTLS. Use the normal Compose stack without the Mailpit override. To switch back, run `docker compose -f compose.yaml -f compose.mailpit.yaml stop mailpit` followed by `docker compose up -d --build --wait`. The portal works without SMTP. Admins see email status separately, including unconfigured SMTP, retry and failure. External SMTP skips fictional addresses ending in .invalid.
