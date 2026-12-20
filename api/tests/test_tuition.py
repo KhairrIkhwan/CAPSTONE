@@ -1723,28 +1723,27 @@ def test_renewal_calendar_and_automatic_delivery(monkeypatch):
         return "sent"
 
     monkeypatch.setattr(renewals, "send_email", capture)
-    with Session(engine) as db:
-        e = db.scalar(integrations.select(Enrolment).filter_by(reference=ref))
-        due = renewals.period_end(e.confirmed) - renewals.LEAD
-        renewals.enqueue(db, due - timedelta(seconds=1))
-        assert not workspace(c)["renewals"]
-        for _ in range(2):
-            renewals.enqueue(db, due)
-            renewals.deliver(db, due)
-    assert [x for x in sent if x[0] == ref] == [
-        (ref, c.get(A + "auth/me").json()["email"])
-    ]
-    assert len(workspace(c)["renewals"]) == 1
-    assert (
-        len(
-            [
-                n
-                for n in workspace(c)["notifications"]
-                if "Continue next month" in n["message"]
-            ]
-        )
-        == 1
-    )
+    # The simulated future sweep considers every paid family. Roll back its
+    # writes, including internal commits, before other tests use this database.
+    email = c.get(A + "auth/me").json()["email"]
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        with Session(connection, join_transaction_mode="create_savepoint") as db:
+            e = db.scalar(integrations.select(Enrolment).filter_by(reference=ref))
+            due = renewals.period_end(e.confirmed) - renewals.LEAD
+            renewals.enqueue(db, due - timedelta(seconds=1))
+            assert not renewals.overview(db, [e], False)
+            for _ in range(2):
+                renewals.enqueue(db, due)
+                renewals.deliver(db, due)
+            assert [x for x in sent if x[0] == ref] == [(ref, email)]
+            assert len(renewals.overview(db, [e], False)) == 1
+            notices = db.scalars(
+                integrations.select(integrations.Notification).filter_by(reference=ref)
+            )
+            assert sum("Continue next month" in n.message for n in notices) == 1
+        transaction.rollback()
+    assert not workspace(c)["renewals"]
 
 
 def test_manual_and_demo_reminders_are_scoped_and_independent(monkeypatch):

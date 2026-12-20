@@ -12,7 +12,7 @@ async function newFamily(page: Page) {
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByText(/Welcome back, Browser/)).toBeVisible();
 }
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
   // Optionally route API requests to TEST_API, then sign into the seeded demo workspace.
   if (process.env.TEST_API)
     await page.route("**/api/**", (route) => {
@@ -21,6 +21,8 @@ test.beforeEach(async ({ page }) => {
         url: process.env.TEST_API + url.pathname + url.search,
       });
     });
+  // Public-only tests open /chat directly and need no demo session.
+  if (testInfo.tags.includes("@guest")) return;
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Open demo workspace" }).click();
   await expect(page.getByText(/Welcome back, Nadia/)).toBeVisible();
@@ -270,7 +272,7 @@ test("Telegram registration does not silently link an existing demo account", as
   await expect(page.getByRole("heading", {name: "Create parent account"})).toBeVisible();
 });
 
-test("guest can choose a plan and keep browsing", async ({page}) => {
+test("guest can choose a plan and keep browsing", {tag: "@guest"}, async ({page}) => {
   await page.goto("/chat");
   const input = page.getByRole("textbox", {name: "Guest message", exact: true});
   const send = page.getByRole("button", {name: "Send guest message"});
@@ -287,7 +289,7 @@ test("guest can choose a plan and keep browsing", async ({page}) => {
   await expect(page.getByLabel("Full name", {exact: true})).toHaveCount(0);
 });
 
-test("guest explores Year 5 and compares plans with quick replies", async ({page}) => {
+test("guest explores Year 5 and compares plans with quick replies", {tag: "@guest"}, async ({page}) => {
   await page.goto("/chat");
   await page.getByLabel("Guest message", {exact: true}).fill("hi");
   await page.getByRole("button", {name: "Send guest message"}).click();
@@ -302,7 +304,7 @@ test("guest explores Year 5 and compares plans with quick replies", async ({page
   for (const plan of ["Basic", "Plus", "Complete"]) await expect(reply).toContainText(plan);
 });
 
-test("guest can edit or cancel the registration summary", async ({page}) => {
+test("guest can edit or cancel the registration summary", {tag: "@guest"}, async ({page}) => {
   await page.goto("/chat");
   let submitted = 0;
   page.on("request", request => {
@@ -329,19 +331,31 @@ test("guest can edit or cancel the registration summary", async ({page}) => {
   expect(submitted).toBe(0);
 });
 
-test("admin reminders appear on the correct parent's home page", async ({ page }) => {
-  await page.locator(".demo").click();
-  await page.getByRole("button", {name: "Admin", exact: true}).click();
-  await page.getByText("Enrolments", { exact: true }).first().click();
-  const panel = page.getByRole("region", { name: "Subscription renewals" });
-  await panel.getByLabel("Filter renewals").fill("Nadia Rahman");
-  await panel.getByRole("button", { name: "Schedule 3-min test" }).first().click();
-  await expect(panel.getByText("Test", { exact: true })).toBeVisible();
-  await panel.getByRole("button", { name: "Send reminder" }).first().click();
-  await expect(panel.getByText(/Portal notified/)).toBeVisible();
-  await page.locator(".demo").click();
-  await page.getByRole("button", { name: "Parent", exact: true }).click();
-  await expect(panel.getByText("Test", {exact:true})).toHaveCount(0);
-  await panel.getByRole("button", { name: "Continue next month" }).click();
-  await expect(panel.getByText("Preference · Continue next month")).toBeVisible();
+test("admin reminders appear on the correct parent's home page", async ({ page, browser }) => {
+  // Keep the original family session while staff use their own browser context.
+  const staff = await browser.newPage();
+  try {
+    const url = new URL(page.url());
+    const login = await staff.request.post(new URL("/api/v1/auth/demo?role=admin", url).href, {
+      headers: { "x-eduflow": "1" },
+    });
+    expect(login.ok()).toBeTruthy();
+    await staff.goto(url.href);
+    await staff.getByText("Enrolments", { exact: true }).first().click();
+    const panel = staff.getByRole("region", { name: "Subscription renewals" });
+    await panel.getByLabel("Filter renewals").fill("Nadia Rahman");
+    await panel.getByRole("button", { name: "Schedule 3-min test" }).first().click();
+    await expect(panel.getByText("Test", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Send reminder" }).first().click();
+    await expect(panel.getByText(/Portal notified/)).toBeVisible();
+
+    await page.reload();
+    const family = page.getByRole("region", { name: "Subscription renewals" });
+    await expect(family).toBeVisible();
+    await expect(family.getByText("Test", {exact:true})).toHaveCount(0);
+    await family.getByRole("button", { name: "Continue next month" }).click();
+    await expect(family.getByText("Preference · Continue next month")).toBeVisible();
+  } finally {
+    await staff.close();
+  }
 });
