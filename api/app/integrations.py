@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from . import assistant, conversation, guest, payments
+from . import telegram_accounts as accounts
 from .auth import Actor, Register, User, hasher, origin, throttle
 from .db import DB, Session, cache, engine, now
 from .models import Notification, Passage, Source
@@ -86,6 +87,12 @@ def unlink(user: Actor, db: DB):
     """Disconnect Telegram and stop notification delivery for this account."""
     # Serialize connection changes with the notification delivery worker.
     user = db.get(User, user.id, with_for_update=True, populate_existing=True)
+    if user.telegram_id:
+        cache.delete(
+            "telegram:registration:" + user.telegram_id,
+            "telegram:switch:" + user.telegram_id,
+            "guest:draft:tg:" + user.telegram_id,
+        )
     cache.delete("latest:" + user.id)
     user.telegram_id = None
     user.telegram_linked_at = None
@@ -101,7 +108,7 @@ def send(cid, text, buttons=None):
             b.get("callback_data", "").startswith(("ask:", "subject:")) for b in buttons
         ):
             rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
-        elif any(
+        elif len(buttons) > 2 or any(
             b.get("callback_data", "").startswith(
                 ("cite:", "/register_here", "/create_")
             )
@@ -182,15 +189,6 @@ def show_citation(db, cid, user, key, callback_id):
     send(cid, text)
 
 
-def registration_choices():
-    return [
-        {"text": "Register here in chat", "callback_data": "/register_here"},
-        {"text": "Register on website", "callback_data": "/website"},
-        {"text": "I already have an account", "callback_data": "/signin"},
-        {"text": "Continue browsing", "callback_data": "/browse"},
-    ]
-
-
 def demo_registration(db, cid, question, message):
     """Handle local demo registration separately from the AI conversation flow."""
     key = "telegram:registration:" + cid
@@ -213,21 +211,25 @@ def demo_registration(db, cid, question, message):
                 return "Could not delete that message. Use the website form instead."
         except (httpx.HTTPError, ValueError):
             return "Could not delete that message. Use the website form instead."
-    if command in ("/register", "/browse", "/website", "/signin"):
+    if command in ("/register", "/browse", "/website", "/login_portal"):
         cache.delete(key)
         return {
             "/register": "How would you like to continue?",
             "/browse": "Of course! Which classes would you like to explore?",
             "/website": "Open the secure website to create and link your account.",
-            "/signin": "Sign in on the website to link your existing parent account.",
+            "/login_portal": "Sign in on the website to link your existing parent account.",
         }[command]
     if os.getenv("DEMO_MODE") != "true":
         cache.delete(key)
         return (
             "Use the secure website registration form."
-            if is_password or command == "/register_here"
+            if is_password or command in ("/register_here", "/login_here")
             else None
         )
+    if command == "/login_here":
+        throttle("telegram:login-start:" + cid, 10, 300)
+        cache.setex(key, 300, json.dumps({"step": "login_email"}))
+        return "Sign in here with a demo parent account. Telegram bot chats are not end-to-end encrypted. What is your email address? (/cancel to stop)"
     if command == "/register_here":
         throttle("telegram:register-start:" + cid, 5)
         cache.setex(key, 900, json.dumps({"step": "name"}))
@@ -240,7 +242,13 @@ def demo_registration(db, cid, question, message):
     raw = cache.get(key)
     if command == "/cancel":
         cache.delete(key)
-        return "Registration cancelled." if raw else None
+        return (
+            "Sign-in cancelled."
+            if raw and json.loads(raw).get("step", "").startswith("login_")
+            else "Registration cancelled."
+            if raw
+            else None
+        )
     if not raw:
         return (
             "Registration expired. Type /register to begin again."
@@ -249,6 +257,8 @@ def demo_registration(db, cid, question, message):
         )
     throttle("telegram:registration-step:" + cid, 20)
     state = json.loads(raw)
+    if state["step"] in ("login_email", "login_password"):
+        return accounts.demo_login(db, cid, question, raw, state)
     if command == "/edit_registration":
         cache.setex(key, 900, json.dumps({"step": "name"}))
         return "Let’s update your details. What is your full name?"
@@ -321,7 +331,7 @@ def demo_registration(db, cid, question, message):
         db.commit()
     except IntegrityError:
         db.rollback()
-        return "Account already exists or chat is linked. Use /website to sign in or /register to try again."
+        return "Account already exists or chat is linked. Use /login to sign in or /register to try again."
     return (
         "Parent account created and Telegram linked! You can sign in to the website with your email and test password. "
         + (
@@ -468,60 +478,105 @@ def process(update, db):
     reply = (
         "Ask about tuition fees, schedules or policies. Type /register to get started."
     )
-    if not user and not callback and not cache.exists("telegram:registration:" + cid):
-        for choice in registration_choices():
-            if question.casefold() == choice["text"].casefold():
-                question = choice["callback_data"]
-                break
+    key = "telegram:registration:" + cid
+    switch_key = "telegram:switch:" + cid
+    ms_key = "telegram:account-ms:" + cid
+    registering = cache.exists(key)
+    original = question
+    question = accounts.command_for(question, registering)
+    command = question.casefold()
+    if not callback and command in ("/register", "/signin"):
+        cache.setex(
+            ms_key,
+            900,
+            "1"
+            if re.search(r"\b(akaun|nak|saya|log masuk|daftar)\b", original, re.I)
+            else "0",
+        )
+    ms = cache.get(ms_key) == "1"
+    if not callback and command == "/start":
+        cache.delete(key, switch_key, ms_key)
+    if callback and command.startswith("/switch "):
+        method = accounts.consume_switch(cid, user, question)
+        if not method:
+            send(cid, "This request has expired. Choose /register or /login again.")
+            return {"ok": True}
+        unlink(user, db)
+        user = None
+        question = command = method
+    if command in ("/register", "/signin"):
+        cache.delete(key, switch_key)
+        send(cid, *accounts.method_prompt(command, ms, user))
+        return {"ok": True}
+    if command == "/keep" and callback:
+        cache.delete(switch_key)
+        send(
+            cid,
+            "Akaun dikekalkan." if ms else "Your account is unchanged.",
+            accounts.parent_actions(ms) if user else None,
+        )
+        return {"ok": True}
+    if command in accounts.METHODS and user:
+        send(cid, *accounts.switch_prompt(cid, user, command, ms))
+        return {"ok": True}
+    if not user and command.strip(" .?!") in {
+        "/schedule",
+        "/bookings",
+        "/account",
+        "/book",
+        "my bookings",
+        "my schedule",
+        "jadual saya",
+        "tempahan saya",
+    }:
+        send(cid, *accounts.method_prompt("/signin", ms, False))
+        return {"ok": True}
     registration_reply = None
-    # Start over even when an unfinished guest registration is awaiting input.
-    # Keep /start <link-code> untouched for Telegram account linking.
-    if not callback and question.strip().casefold() == "/start":
-        cache.delete("telegram:registration:" + cid)
     if (
         (
             not callback
-            or question
-            in (
-                "/register_here",
-                "/website",
-                "/signin",
-                "/browse",
-                "/edit_registration",
-                "/cancel",
-            )
-            or question.startswith("/create_")
+            or command in accounts.METHODS
+            or command in ("/browse", "/edit_registration", "/cancel")
+            or command.startswith("/create_")
         )
         and not question.startswith("/start ")
-        and (not user or question.lower().split(" ", 1)[0] == "/password")
+        and (not user or command.split(" ", 1)[0] == "/password")
     ):
         try:
             if user:
-                cache.delete("telegram:registration:" + cid)
+                cache.delete(key)
             registration_reply = demo_registration(db, cid, question, message)
         except HTTPException as exc:
             registration_reply = str(exc.detail)
     if registration_reply is not None:
         reply = registration_reply
-        command = question.casefold()
-        if command == "/register":
-            buttons = registration_choices()
-        elif command in ("/website", "/signin") or (
-            command == "/register_here" and os.getenv("DEMO_MODE") != "true"
+        if command in ("/website", "/login_portal") or (
+            command in ("/register_here", "/login_here")
+            and os.getenv("DEMO_MODE") != "true"
         ):
-            buttons = guest_buttons(cid)
-            mode = "login" if command == "/signin" else "register"
-            buttons[0]["url"] = buttons[0]["url"].replace(
+            mode = (
+                "login" if command in ("/login_here", "/login_portal") else "register"
+            )
+            url = guest_buttons(cid)[0]["url"].replace(
                 "/#telegram=", f"/?auth={mode}#telegram="
             )
-            if not origin.startswith("https://"):
-                reply += "\n" + buttons[0]["url"]
-                buttons = []
-        elif registration_reply.startswith("Parent account created"):
-            buttons = [
-                {"text": "Continue tuition selection", "callback_data": "/resume"},
-                {"text": "My account", "callback_data": "/account"},
-            ]
+            label = "Sign in" if mode == "login" else "Register"
+            if origin.startswith("https://"):
+                if command.endswith("_here"):
+                    reply = "Open the secure form inside Telegram, then confirm the link here."
+                    buttons = [
+                        {"text": label + " in Telegram", "web_app": {"url": url}}
+                    ]
+                else:
+                    buttons = [{"text": label + " on the portal", "url": url}]
+            else:
+                reply += "\nOpen on the computer running EduFlow:\n" + url
+        elif registration_reply.startswith(("Parent account created", "Signed in as")):
+            buttons = accounts.parent_actions(ms)
+            if "/resume" in reply:
+                buttons.insert(
+                    0, accounts.button("Continue tuition selection", "/resume")
+                )
         elif command == "/browse":
             buttons = browse_buttons(
                 {"choices": conversation.choices("welcome", "en")}, cid, None
@@ -562,6 +617,7 @@ def process(update, db):
                 try:
                     db.commit()
                     cache.delete("telegram:registration:" + cid)
+                    buttons = accounts.parent_actions(ms)
                     reply = "Account linked! Type /resume to continue your tuition selection or register your child."
                     if not transferred:
                         reply = "Account linked! Tell me your child's name, year and preferred subjects to start booking."
@@ -589,8 +645,9 @@ def process(update, db):
                 transferred = guest.transfer(db, target, "tg:" + cid)
                 db.commit()
                 cache.delete("telegram:registration:" + cid)
+                buttons = accounts.parent_actions(ms)
                 reply = (
-                    "Connected. Ask a question about your EduFlow AI sources. "
+                    "Connected. Book tuition or check your schedule here. "
                     "Only new notifications will be sent here."
                 )
                 if transferred:
@@ -603,11 +660,18 @@ def process(update, db):
                     "Payment is still pending. Ask for payment status to return to checkout.",
                 )
                 return {"ok": True}
+            if command == "/book":
+                question = (
+                    "Saya nak daftar anak saya"
+                    if ms
+                    else "I want to register my child for tuition."
+                )
             if question.casefold() == "/account":
                 send(
                     cid,
                     f"Signed in as {user.name} · {user.email}",
                     [
+                        *accounts.parent_actions(ms)[:3],
                         {"text": "My children", "callback_data": "My children"},
                         {
                             "text": "Payment status",
@@ -626,7 +690,11 @@ def process(update, db):
                 return {"ok": True}
             if callback and question == "/disconnect":
                 unlink(user, db)
-                send(cid, "Signed out. You can continue browsing here.")
+                send(
+                    cid,
+                    "Signed out. You can continue browsing here.",
+                    accounts.registration_choices(ms),
+                )
                 return {"ok": True}
             if callback and re.fullmatch(r"/paydemo EF-[A-F0-9]{8}", question):
                 if user.role != "parent":
@@ -640,7 +708,8 @@ def process(update, db):
                         {
                             "text": "Download PDF receipt",
                             "callback_data": "/receipt " + e.reference,
-                        }
+                        },
+                        accounts.button("My schedule", "/schedule"),
                     ],
                 )
                 return {"ok": True}
@@ -675,6 +744,22 @@ def process(update, db):
             result = assistant.respond(db, user, question, "telegram")
             reply = result["answer"]
             buttons = browse_buttons(result, cid, user)
+            if result["mode"] in ("schedule", "bookings", "account"):
+                buttons = accounts.parent_actions(ms)
+                if result["mode"] == "bookings":
+                    buttons.append(
+                        accounts.button(
+                            "Status bayaran" if ms else "Payment status",
+                            "Semak bayaran saya" if ms else "Check payment status",
+                        )
+                    )
+                # Telegram limits individual messages. Keep entire family lists readable.
+                while len(reply) > 4000:
+                    end = reply.rfind("\n", 0, 4000)
+                    if end <= 0:
+                        end = 4000
+                    send(cid, reply[:end])
+                    reply = reply[end:].lstrip("\n")
             if result["mode"] == "status":
                 reply += (
                     "\nFor a paid booking, type /receipt followed by its EF reference."
@@ -712,7 +797,9 @@ def process(update, db):
             result = guest.consult(db, "tg:" + cid, question)
             reply = result["answer"]
             if result.get("registration"):
-                buttons = registration_choices()
+                buttons = accounts.registration_choices(
+                    result.get("answer", "").startswith("Nak ")
+                )
             else:
                 buttons = browse_buttons(result, cid, None)
         except HTTPException as exc:

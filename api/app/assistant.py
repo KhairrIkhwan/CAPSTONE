@@ -462,6 +462,13 @@ def route(ctx):
         )
         q = "/confirm " + draft["code"]
         action = "confirm"
+    elif lower == "/schedule" or re.search(
+        r"\b(my (?:child['’]s |kids['’] |class |tuition )?(?:schedule|timetable)|jadual (?:kelas |tuisyen )?(?:anak )?saya)\b",
+        lower,
+    ):
+        action = "schedule"
+    elif lower == "/bookings" or re.search(r"\b(my bookings?|tempahan saya)\b", lower):
+        action = "bookings"
     elif lower == "/review":
         check(draft.get("code"), "No booking proposal to review.")
         action = "register"
@@ -797,6 +804,55 @@ def read(ctx):
             "Here are the class times I found 👇\n" + lines[:3400],
             "Ini jadual kelas yang saya jumpa 👇\n" + lines[:3400],
         )
+    if action in ("bookings", "schedule"):
+        check(user.role == "parent", "Please use your parent account.", 403)
+        from .renewals import active
+
+        at = now()
+        entries = enrolments(user, db)
+        if action == "schedule":
+            lessons = sorted(
+                (
+                    slot["day"],
+                    slot["start"],
+                    e.snapshot["name"],
+                    slot["name"],
+                    slot["tutor"],
+                )
+                for e in entries
+                if active(e, at)
+                for slot in e.snapshot["classes"]
+            )
+            days = (
+                ["Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu", "Ahad"]
+                if ctx["ms"]
+                else DAYS
+            )
+            lines = [
+                f"{days[day]} {start} · {name} · {subject} · {tutor}"
+                for day, start, name, subject, tutor in lessons
+            ]
+            if not lines:
+                return reply(
+                    ctx,
+                    "You have no active paid classes yet. Check My bookings for pending payments.",
+                    "Belum ada kelas aktif yang telah dibayar. Semak Tempahan saya untuk bayaran tertunggak.",
+                )
+            title = choose(
+                ctx,
+                "Your weekly classes (Malaysia time)",
+                "Jadual mingguan anda (waktu Malaysia)",
+            )
+        else:
+            lines = [
+                f"{e.reference} · {e.snapshot['name']} · {e.snapshot['plan']} · RM {e.amount} · {e.status}"
+                for e in entries
+            ]
+            if not lines:
+                return reply(ctx, "You have no bookings yet.", "Belum ada tempahan.")
+            title = choose(ctx, "Your bookings", "Tempahan anda")
+        answer = title + "\n" + "\n".join(lines)
+        return reply(ctx, answer, answer)
     if action == "status":
         rows = enrolments(user, db)
         ref = re.search(r"EF-[A-F0-9]{8}", ctx["q"].upper())

@@ -12,6 +12,7 @@ from .auth import Actor, User, origin
 from .db import DB, now
 from .models import Enrolment, Payment, PaymentEvent
 from .receipts import render_receipt
+from .renewals import schedule_payment_test
 from .tuition import (
     Parent,
     asdict,
@@ -39,7 +40,7 @@ def payment(db, e):
     return db.scalar(select(Payment).filter_by(enrolment=e.id))
 
 
-def transition(db, e, p, status, event):
+def transition(db, e, p, status, event, *, seed=False):
     """Apply a payment event once and update enrolment, notification, and audit data."""
     if db.scalar(select(PaymentEvent.id).filter_by(event=event)):
         return
@@ -50,6 +51,8 @@ def transition(db, e, p, status, event):
     if status == "CONFIRMED":
         p.status = "PAID"
         e.confirmed = p.paid_at = now()
+        if not seed:
+            schedule_payment_test(db, e)
         message = f"Payment received · RM {e.amount} · Enrolment confirmed"
     else:
         p.status = status

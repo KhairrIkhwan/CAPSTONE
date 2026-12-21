@@ -66,6 +66,7 @@ export default function Renewals({
         {admin
           ? "Parents receive a portal notice and an email seven days before expiry. A manual reminder replaces the scheduled one."
           : "Tell us your preference. Your current lessons stay the same and you won’t be charged automatically."}
+        {admin && demo && " Test reminders are listed separately. Check the scheduled time for each payment."}
       </p>
       <div className={admin ? "max-h-96 overflow-y-auto" : ""}>
         {!rows.length && (
