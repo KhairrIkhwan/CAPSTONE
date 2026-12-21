@@ -172,7 +172,7 @@ def seed(db):
         pmt.channel = "Demo"
         created = now() - timedelta(days=i + 1)
         e.created_at = pmt.created_at = created
-        transition(db, e, pmt, "CONFIRMED", "sample-" + str(i))
+        transition(db, e, pmt, "CONFIRMED", "sample-" + str(i), seed=True)
         e.confirmed = pmt.paid_at = created
         db.flush()
     db.commit()

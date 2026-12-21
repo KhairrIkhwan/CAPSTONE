@@ -83,9 +83,9 @@ def choose(c, slot=None, year=5):
     )
 
 
-def book(c):
+def book(c, year=5):
     """Submit a fresh quote and return the created pending enrolment."""
-    data = choose(c)
+    data = choose(c, year=year)
     response = c.post(A + "enrolments", json=data)
     assert response.status_code == 201, response.text
     return response.json()
@@ -1132,6 +1132,23 @@ def test_telegram_guest_link_requires_authenticated_parent_and_chat_confirmation
             },
             db,
         )
+    assert [button["callback_data"] for button in sent[-1][2]][:2] == [
+        "/login_here",
+        "/login_portal",
+    ]
+    with Session(engine) as db:
+        integrations.process(
+            {
+                "update_id": secrets.randbits(60),
+                "callback_query": {
+                    "from": {"id": cid},
+                    "message": guest_update["message"],
+                    "data": "/login_portal",
+                },
+            },
+            db,
+        )
+    assert "?auth=login" in sent[-1][2][0]["url"]
     code = sent[-1][2][0]["url"].split("#telegram=")[1]
     anonymous = TestClient(app, headers={"x-eduflow": "1"})
     assert (
@@ -1710,11 +1727,12 @@ def test_renewal_calendar_and_automatic_delivery(monkeypatch):
 
     from app import renewals
 
+    monkeypatch.setenv("DEMO_PAYMENT_REMINDERS", "false")
     jan = datetime(2028, 1, 31, 1, tzinfo=renewals.MYT)
     assert renewals.period_end(jan) == jan.replace(month=2, day=29)
     assert renewals.period_end(jan.replace(month=12)).year == 2029
     c = login()
-    ref = book(c)["reference"]
+    ref = book(c, year=2)["reference"]
     assert c.post(A + f"payments/{ref}/simulate").is_success
     sent = []
 
@@ -1749,10 +1767,12 @@ def test_renewal_calendar_and_automatic_delivery(monkeypatch):
 def test_manual_and_demo_reminders_are_scoped_and_independent(monkeypatch):
     from app import renewals
 
+    monkeypatch.setenv("DEMO_PAYMENT_REMINDERS", "false")
+
     admin = login("admin")
     c = login()
     other = login()
-    ref = book(c)["reference"]
+    ref = book(c, year=2)["reference"]
     path = A + f"renewals/{ref}/"
     assert c.post(path + "notify").status_code == 403
     assert admin.post(path + "notify").status_code == 409
@@ -1784,3 +1804,210 @@ def test_manual_and_demo_reminders_are_scoped_and_independent(monkeypatch):
     } == {True: "stop", False: "continue"}
     for key in ("payments", "enrolments"):
         assert workspace(c)[key] == before[key]
+
+
+def telegram_session(monkeypatch):
+    cid = secrets.randbits(42)
+    sent = []
+    monkeypatch.setattr(
+        integrations,
+        "send",
+        lambda chat, text, buttons=None: sent.append((text, buttons or [])),
+    )
+
+    def send(question, callback=False):
+        message = {
+            "message_id": secrets.randbits(24),
+            "chat": {"id": cid, "type": "private"},
+        }
+        payload = {"update_id": secrets.randbits(60)}
+        if callback:
+            payload["callback_query"] = {
+                "from": {"id": cid},
+                "message": message,
+                "data": question,
+            }
+        else:
+            payload["message"] = {**message, "text": question}
+        with Session(engine) as db:
+            integrations.process(payload, db)
+        return sent[-1]
+
+    return str(cid), send
+
+
+def test_telegram_choose_switch_login_book_and_schedule(monkeypatch):
+    from app.auth import User
+
+    cid, send = telegram_session(monkeypatch)
+
+    def delete(url, **kwargs):
+        assert url.endswith("/deleteMessage")
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"ok": True})
+
+    monkeypatch.setattr(integrations.httpx, "post", delete)
+    with Session(engine) as db:
+        previous = User(
+            name="Previous Parent",
+            email=secrets.token_hex(8) + "@example.org",
+            telegram_id=cid,
+            verified=True,
+            telegram_linked_at=now(),
+        )
+        db.add(previous)
+        db.commit()
+        old_id = previous.id
+    email, password = secrets.token_hex(8) + "@example.org", secrets.token_urlsafe(16)
+    c = TestClient(app, headers={"x-eduflow": "1"})
+    assert c.post(
+        A + "auth/register",
+        json={"name": "Current Parent", "email": email, "password": password},
+    ).is_success
+
+    answer, choices = send("Saya nak daftar akaun.")
+    assert "Previous Parent" not in answer
+    assert [b["callback_data"] for b in choices][:2] == ["/register_here", "/website"]
+    _, buttons = send("/register_here", True)
+    stale = buttons[0]["callback_data"]
+    send("/keep", True)
+    assert "expired" in send(stale, True)[0]
+    assert "Previous Parent" in send("/account")[0]
+    _, buttons = send("I already have an account")
+    assert [b["callback_data"] for b in buttons][:2] == ["/login_here", "/login_portal"]
+    _, buttons = send("/login_here", True)
+    assert "email" in send(buttons[0]["callback_data"], True)[0]
+    with Session(engine) as db:
+        assert db.get(User, old_id).telegram_id is None
+    assert "/password" in send(email)[0]
+    assert "Could not sign in" in send("/password " + secrets.token_hex(8))[0]
+    assert "sign in" in send("/schedule")[0]
+    send("/login_here", True)
+    send(email)
+    answer, buttons = send("/password " + password)
+    assert "Signed in as Current Parent" in answer and password not in answer
+    assert {b["callback_data"] for b in buttons} >= {"/book", "/schedule", "/bookings"}
+    assert not c.get(A + "chat/conversations").json()["messages"]
+    assert "name" in send("/book", True)[0]
+    assert "year" in send("Hana")[0]
+    assert "subjects" in send("Year 4")[0]
+    assert "Basic" in send("Mathematics and English")[0]
+    assert "Hana" in send("Basic")[0]
+    _, buttons = send("Confirm")
+    ref = workspace(c)["enrolments"][0]["reference"]
+    assert ref in send("My bookings")[0]
+    assert "Hana" not in send("/schedule")[0]
+    _, buttons = send(buttons[0]["callback_data"], True)
+    send(buttons[0]["callback_data"], True)
+    for q in ["/schedule", "My schedule", "Jadual anak saya"]:
+        schedule = send(q)[0]
+        assert all(
+            word in schedule for word in ["Hana", "Mathematics", "English", "19:00"]
+        )
+    assert "Hana" not in say(login(), "My schedule").json()["answer"]
+    assert "Hana" not in send("/register")[0]
+    assert (
+        "full name"
+        in send(send("/register_here", True)[1][0]["callback_data"], True)[0]
+    )
+    assert workspace(c)["students"][0]["name"] == "Hana"
+
+
+def test_telegram_login_requires_private_password_and_unlinked_parent(monkeypatch):
+    from app.auth import User, hasher
+
+    cid, send = telegram_session(monkeypatch)
+    password = secrets.token_hex(10)
+    email = secrets.token_hex(6) + "@example.org"
+    other = secrets.token_hex(5)
+    with Session(engine) as db:
+        u = User(
+            name="Other",
+            email=email,
+            password_hash=hasher.hash(password),
+            telegram_id=other,
+            verified=True,
+        )
+        db.add(u)
+        db.commit()
+        uid = u.id
+    send("/login_here", True)
+    send(email)
+    monkeypatch.setattr(
+        integrations.httpx,
+        "post",
+        lambda *a, **kw: SimpleNamespace(
+            raise_for_status=lambda: None, json=lambda: {"ok": False}
+        ),
+    )
+    assert "Could not delete" in send("/password " + password)[0]
+    monkeypatch.setattr(
+        integrations.httpx,
+        "post",
+        lambda *a, **kw: SimpleNamespace(
+            raise_for_status=lambda: None, json=lambda: {"ok": True}
+        ),
+    )
+    assert "Could not sign in" in send("/password " + password)[0]
+    with Session(engine) as db:
+        assert db.get(User, uid).telegram_id == other
+        assert not db.scalar(integrations.select(User.id).filter_by(telegram_id=cid))
+    assert not integrations.cache.exists("telegram:registration:" + cid)
+
+
+def test_telegram_secure_form_choices(monkeypatch):
+    cid, send = telegram_session(monkeypatch)
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setattr(integrations, "origin", "https://example.org")
+    for command, mode in [("/register", "register"), ("/login", "login")]:
+        _, choices = send(command)
+        _, direct = send(choices[0]["callback_data"], True)
+        _, portal = send(choices[1]["callback_data"], True)
+        assert f"?auth={mode}#telegram=" in direct[0]["web_app"]["url"]
+        assert f"?auth={mode}#telegram=" in portal[0]["url"]
+        assert not integrations.cache.exists("telegram:registration:" + cid)
+
+
+def test_payment_automatically_schedules_only_one_demo_reminder(monkeypatch):
+    from app import renewals
+    from app.models import RenewalReminder
+
+    c = login()
+    monkeypatch.setenv("DEMO_PAYMENT_REMINDERS", "true")
+    ref = book(c, year=2)["reference"]
+
+    def check_rows():
+        with Session(engine) as db:
+            e = db.scalar(integrations.select(Enrolment).filter_by(reference=ref))
+            return db.scalars(
+                integrations.select(RenewalReminder).filter_by(enrolment=e.id)
+            ).all()
+
+    assert not check_rows()
+    assert c.post(A + f"payments/{ref}/simulate").is_success
+    assert c.post(A + f"payments/{ref}/simulate").status_code == 409
+    (row,) = check_rows()
+    assert row.test and not row.notified
+    with Session(engine) as db:
+        e = db.get(Enrolment, row.enrolment)
+        assert row.due == e.confirmed + timedelta(minutes=3)
+        assert row.due == payments.payment(db, e).paid_at + timedelta(minutes=3)
+        renewals.enqueue(db, row.due - timedelta(seconds=1))
+        assert not workspace(c)["renewals"]
+        renewals.enqueue(db, row.due)
+        renewals.enqueue(db, row.due)
+        calls = []
+        monkeypatch.setattr(
+            renewals,
+            "send_email",
+            lambda e, r, email: calls.append(e.reference) or "sent",
+        )
+        for _ in range(4):
+            renewals.deliver(db, row.due)
+        assert calls.count(ref) == 1
+    assert len(workspace(c)["renewals"]) == 1
+    assert (
+        len([n for n in workspace(c)["notifications"] if "[TEST]" in n["message"]]) == 1
+    )
+    ref = book(c, year=2)["reference"]
+    assert c.post(A + f"payments/{ref}/simulate?fail=true").is_success
+    assert not check_rows()

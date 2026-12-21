@@ -22,6 +22,19 @@ MYT = timezone(timedelta(hours=8))
 LEAD = timedelta(days=7)
 
 
+def schedule_payment_test(db, e):
+    """Queue one demo reminder atomically with the first successful settlement."""
+    if (
+        os.getenv("DEMO_MODE") == "true"
+        and os.getenv("DEMO_PAYMENT_REMINDERS", "true").lower() == "true"
+    ):
+        db.add(
+            RenewalReminder(
+                enrolment=e.id, test=True, due=e.confirmed + timedelta(minutes=3)
+            )
+        )
+
+
 def period_end(start):
     """Use the same local time next month, clamped to its last day."""
     start = start.astimezone(MYT)

@@ -104,7 +104,12 @@ export default function Page() {
         setInitialForm(authMode);
       }
       if (location.hash.startsWith("#telegram=")) {
-        localStorage.setItem("telegram-guest-link", location.hash.slice(10));
+        const code = new URLSearchParams(location.hash.slice(1)).get("telegram");
+        if (code && /^[A-Za-z0-9_-]{32}$/.test(code)) {
+          localStorage.setItem("telegram-guest-link", code);
+        } else {
+          localStorage.removeItem("telegram-guest-link");
+        }
         history.replaceState(null, "", "/");
         setInitialForm(authMode === "login" ? "login" : "register");
       } else if (location.hash === "#register" || location.hash === "#login") {
@@ -155,13 +160,13 @@ export default function Page() {
           setError("Unable to refresh. Reload to reconnect."),
         );
     };
-    const timer = setInterval(sync, 30000);
+    const timer = setInterval(sync, config?.demo && user.role === "parent" ? 5000 : 30000);
     window.addEventListener("focus", sync);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", sync);
     };
-  }, [user?.id, busy, modal]);
+  }, [user?.id, user?.role, config?.demo, busy, modal]);
   function open(title: string) {
     // Centralize modal opening so stale errors and mobile navigation are cleared consistently.
     setModal(title);
@@ -266,7 +271,7 @@ export default function Page() {
               <Button variant="outline" disabled={busy} onClick={async () => {
                 try {
                   await api("auth/logout", {});
-                  location.replace("/?auth=register");
+                  location.replace(initialForm === "login" ? "/?auth=login" : "/?auth=register");
                 } catch(e) {setLinkError((e as Error).message);}
               }}>Use another account</Button>
               <button className="link" onClick={() => {

@@ -271,17 +271,23 @@ def verify(data: Verification, db: DB, response: Response):
 
 @router.post("/login")
 def login(data: Login, db: DB, response: Response):
-    """Check credentials with a timing-safe fallback and issue a session."""
+    """Authenticate and issue a browser session."""
+    return issue(authenticate(data, db), response)
+
+
+def authenticate(data: Login, db: DB, *, lock=False):
+    """Verify credentials with shared throttling and a timing-safe fallback."""
     email = data.email.lower()
     throttle("login:" + email, 10)
-    user = db.scalar(select(User).where(User.email == email))
+    query = select(User).where(User.email == email)
+    user = db.scalar(query.with_for_update() if lock else query)
     if (
         not hasher.verify(data.password, (user and user.password_hash) or dummy_hash)
         or not user
         or not user.password_hash
     ):
         raise HTTPException(401, "Incorrect email or password")
-    return issue(user, response)
+    return user
 
 
 @router.get("/me")
