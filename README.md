@@ -97,6 +97,10 @@ Public RAG is opt-in: administrators must check "Also publish to anonymous guest
 
 ### Chat booking and renewal reminders
 
+See the [demo and delivery guide](docs/renewal-demo.md) for instant Mailpit previews, personal inbox testing, payment links, admin reminders, meeting exports and super-admin reporting. Run `docker compose -f compose.yaml -f compose.mailpit.yaml exec -T api python -m app.manage preview-renewal` after starting the Mailpit stack to preview a renewal without waiting.
+
+**Review plans & pay** opens an authenticated renewal for the same classes. Current catalogue prices and eligibility are checked again. Confirming payment adds a month from the existing end date and preserves one seat per class. A preference alone has no billing effect.
+
 A signed-in parent can send the following messages individually in web chat or Telegram.
 
 1. I want to register my child for tuition.

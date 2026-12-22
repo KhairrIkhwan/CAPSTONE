@@ -86,6 +86,7 @@ class Turn(Record):
     reference: Mapped[str | None]
     tokens: Mapped[int] = mapped_column(default=0)
     __tablename__ = "turns"
+    usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     conversation: Mapped[str] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
@@ -164,6 +165,10 @@ class Enrolment(Owned):
     """Owner-scoped booking with immutable price details and lifecycle timestamps."""
 
     __tablename__ = "enrolments"
+    renewal_of: Mapped[str | None] = mapped_column(
+        ForeignKey("enrolments.id"), index=True
+    )
+    term_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reference: Mapped[str] = mapped_column(unique=True)
     student: Mapped[str] = mapped_column(ForeignKey("students.id"), index=True)
     plan: Mapped[str] = mapped_column(ForeignKey("plans.id"))
@@ -217,6 +222,11 @@ class Notification(Owned):
     """Owner-scoped in-app message and external delivery state."""
 
     __tablename__ = "notifications"
+    email_status: Mapped[str | None]
+    retry_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True
+    )
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     message: Mapped[str]
     reference: Mapped[str | None]
     read: Mapped[bool] = mapped_column(default=False)
@@ -255,3 +265,13 @@ class RenewalReminder(Record):
     retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decision: Mapped[str | None]
     __table_args__ = (UniqueConstraint("enrolment", "test"),)
+
+
+class ModelRate(Record):
+    """Company reporting rates in USD per million chat tokens."""
+
+    __tablename__ = "model_rates"
+    model: Mapped[str] = mapped_column(unique=True)
+    prompt: Mapped[float]
+    cached: Mapped[float]
+    output: Mapped[float]

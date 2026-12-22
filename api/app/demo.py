@@ -166,6 +166,7 @@ def seed(db):
                 quote=summary["quote"],
                 request_key="initial-demo-" + str(i),
             ),
+            seed=True,
         )
         db.flush()
         pmt = payment(db, e)

@@ -1,7 +1,7 @@
 /** Account controls for the portal brand, parent registration, and sign-in. */
 
 import { FormEvent, useState } from "react";
-import { GraduationCap } from "lucide-react";
+
 import { Button } from "./ui/button";
 import { api, Config, User } from "@/lib/data";
 /** Shared EduFlow wordmark used in account and portal entry points. */
@@ -9,7 +9,7 @@ export function Brand() {
   return (
     <div className="brand">
       <span>
-        <GraduationCap size={26} strokeWidth={2.2} />
+        <img src="/icon.svg" alt="" width="38" height="38"/>
       </span>
       EduFlow<b>AI</b>
     </div>
@@ -50,7 +50,7 @@ export function Login({
   }
   return (
     <div className={embedded ? "" : "min-h-screen grid place-items-center p-4"}>
-      <section className="card p-8 w-full max-w-[420px]">
+      <section className="card login-card p-8 w-full max-w-[420px]">
         <Brand />
         <h1 className="mt-8 mb-5">
           {register ? "Create parent account" : "Sign in"}

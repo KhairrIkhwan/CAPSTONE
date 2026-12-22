@@ -6,9 +6,12 @@ export type User = {
   email: string;
   role: "parent" | "admin" | "super_admin";
   telegram: boolean;
+  enabled: boolean;
+  verified: boolean;
 };
 export type Config = {
   demo: boolean;
+  mail: string;
   oidc: boolean;
   engine: string;
   stripe: boolean;
@@ -21,7 +24,7 @@ export const date = (d: string) =>
     day: "numeric",
     month: "short",
     year: "numeric",
-    timeZone: "UTC",
+    timeZone: "Asia/Kuala_Lumpur",
   });
 export function initials(name: string) {
   return name
@@ -106,6 +109,7 @@ export type Summary = {
   amount: number;
   plan: string;
   quote: string;
+  plan_id?: string;
   classes: {
     id: string;
     name: string;
@@ -116,6 +120,8 @@ export type Summary = {
 };
 export type Enrolment = {
   id: string;
+  renewal_of?: string;
+  term_start?: string;
   student: string;
   owner: string;
   reference: string;
@@ -158,14 +164,12 @@ export type Data = {
     created_at: string;
   }[];
   tickets: { owner: string; id: string; question: string; reply?: string }[];
-  runs: {
-    mode: string;
-    channel: string;
-    tokens: number;
-    ms: number;
+  outbox: {
+    id: string;
+    owner: string;
     created_at: string;
-    citations: number;
-    reference: string;
+    email_status: string;
+    reference?: string;
   }[];
   events: {
     id: string;

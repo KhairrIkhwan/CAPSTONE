@@ -76,7 +76,7 @@ export function ChildForm({
           <select name="owner" required>
             <option value="">Select a family</option>
             {data.users
-              .filter((x) => x.role === "parent")
+              .filter((x) => x.role === "parent" && x.enabled)
               .map((x) => (
                 <option value={x.id} key={x.id}>
                   {x.name} · {x.email}
@@ -362,6 +362,7 @@ export function Details({
         <span className="tag">{label(e.status)}</span>
         <em>{date(e.created_at)}</em>
       </div>
+      {e.term_start && <p className="tag">Renewal · Next month starts {date(e.term_start)}</p>}
       <SummaryCard s={e.snapshot} />
       {p.status === "PAID" && p.paid_at && (
         <Button variant="outline" onClick={receipt} disabled={receiptBusy}>
@@ -404,7 +405,7 @@ export function Details({
                             "payments/" + e.reference + "/simulate?fail=true",
                             {},
                           ),
-                        "Payment failed. Seats released.",
+                        e.renewal_of ? "Renewal failed. Existing classes unchanged." : "Payment failed. Seats released.",
                       )
                     }
                   >
@@ -435,7 +436,7 @@ export function Details({
       )}
       {action && (
         <>
-          <p>This will release the reserved seats.</p>
+          <p>{e.renewal_of && action === "cancel" ? "This cancels the renewal only. Your current classes stay the same." : "This will release the reserved seats."}</p>
           <Button
             variant="danger"
             onClick={() =>

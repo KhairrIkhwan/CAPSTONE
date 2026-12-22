@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 from datetime import timedelta
-from typing import Annotated, Literal, TypeAlias
+from typing import Annotated, TypeAlias
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -26,7 +26,6 @@ from .models import (
     Student,
     Subject,
     Ticket,
-    Turn,
 )
 
 router = APIRouter(tags=["Tuition"])
@@ -133,9 +132,17 @@ def audit(db, user, ref, description):
     db.add(Audit(actor=user.id, reference=ref, description=description))
 
 
-def notify(db, e, message):
+def notify(db, e, message, *, email=True):
     """Queue a notification for the enrolment owner."""
-    db.add(Notification(owner=e.owner, reference=e.reference, message=message))
+    db.add(
+        Notification(
+            owner=e.owner,
+            reference=e.reference,
+            message=message,
+            email_status="queued" if email else None,
+            retry_at=now() if email else None,
+        )
+    )
 
 
 def commit(db):
@@ -380,7 +387,7 @@ def minutes(t):
     return 60 * int(t[:2]) + int(t[3:])
 
 
-def quote_for(db, user, selection, preview_child=None):
+def quote_for(db, user, selection, preview_child=None, *, renewing=None):
     """Validate a selection and return a price snapshot bound to current data."""
     check(user.role == "parent", "Only parents can book classes.", 403)
     s = preview_child or mine(user, row(db, Student, selection.student, True))
@@ -401,7 +408,11 @@ def quote_for(db, user, selection, preview_child=None):
                 select(Class)
                 .join(EnrolmentItem, EnrolmentItem.slot == Class.id)
                 .join(Enrolment)
-                .where(Enrolment.student == s.id, Enrolment.status.in_(ACTIVE))
+                .where(
+                    Enrolment.student == s.id,
+                    Enrolment.status.in_(ACTIVE),
+                    Enrolment.id != (renewing.id if renewing else None),
+                )
             )
         )
     )
@@ -417,7 +428,7 @@ def quote_for(db, user, selection, preview_child=None):
             "Class year or plan eligibility changed.",
         )
         check(
-            c.capacity > counts.get(c.id, 0),
+            renewing or c.capacity > counts.get(c.id, 0),
             subject.name + " is full. Choose another time.",
         )
         check(
@@ -455,7 +466,7 @@ def quote(data: Selection, user: Parent, db: DB):
     return quote_for(db, user, data)
 
 
-def reserve(db, user, data):
+def reserve(db, user, data, *, seed=False):
     """Idempotently reserve class seats after rechecking the submitted quote."""
     db.scalar(select(User.id).filter_by(id=user.id).with_for_update())
     existing = db.scalar(
@@ -476,7 +487,15 @@ def reserve(db, user, data):
         data.quote == summary["quote"],
         "Details changed. Please review your selection again.",
     )
+    return create_reservation(db, user, data, summary, data.request_key, seed=seed)
+
+
+def create_reservation(
+    db, user, data, summary, request_key, *, previous=None, term_start=None, seed=False
+):
     e = Enrolment(
+        renewal_of=previous.id if previous else None,
+        term_start=term_start,
         owner=user.id,
         student=data.student,
         plan=data.plan,
@@ -484,18 +503,24 @@ def reserve(db, user, data):
         reference="EF-" + secrets.token_hex(4).upper(),
         snapshot=summary,
         amount=summary["amount"],
-        request_key=data.request_key,
+        request_key=request_key,
         expires=now() + timedelta(minutes=45),
     )
     db.add(e)
     db.flush()
-    db.add_all(EnrolmentItem(enrolment=e.id, slot=k) for k in data.classes)
+    if not previous:
+        db.add_all(EnrolmentItem(enrolment=e.id, slot=k) for k in data.classes)
     channel = (
         "Stripe" if stripe_enabled() or os.getenv("DEMO_MODE") != "true" else "Demo"
     )
     db.add(Payment(owner=user.id, enrolment=e.id, amount=e.amount, channel=channel))
-    audit(db, user, e.reference, "Seats reserved")
-    notify(db, e, f"{e.reference} · RM {e.amount} awaiting payment")
+    audit(
+        db,
+        user,
+        e.reference,
+        "Renewal of " + previous.reference if previous else "Seats reserved",
+    )
+    notify(db, e, f"{e.reference} · RM {e.amount} awaiting payment", email=not seed)
     return e
 
 
@@ -535,6 +560,12 @@ def complete(ref: str, user: Staff, db: DB):
     """Mark a paid enrolment complete and notify its owner."""
     e = lookup(db, user, ref, True)
     check(e.status == "CONFIRMED", "Only paid enrolments can be completed.")
+    check(
+        not db.scalar(
+            select(Enrolment.id).filter_by(renewal_of=e.id, status="PENDING_PAYMENT")
+        ),
+        "A renewal payment is pending.",
+    )
     e.status = "COMPLETED"
     notify(db, e, ref + " · Tuition completed")
     audit(db, user, ref, "Completed tuition")
@@ -546,30 +577,6 @@ def complete(ref: str, user: Staff, db: DB):
 def me(user: Actor):
     """Return the authenticated account's public profile fields."""
     return profile(user)
-
-
-class Role(Input):
-    """Allowed account role values for the super-admin role-change endpoint."""
-
-    role: Literal["admin", "parent"]
-
-
-@router.patch("/users/{key}")
-def role(key: str, data: Role, user: Super, db: DB):
-    """Change an eligible account's role with super-admin authorization."""
-    target = row(db, User, key, True)
-    check(
-        target.role != "super_admin" and not target.email.endswith("@demo.invalid"),
-        "This account is protected.",
-    )
-    check(
-        not db.scalar(select(Student.id).filter_by(owner=key).limit(1)),
-        "Family accounts with student records cannot be promoted.",
-    )
-    target.role = data.role
-    audit(db, user, None, "Assigned " + data.role + " to " + key)
-    commit(db)
-    return profile(target)
 
 
 @router.post("/notifications/read")
@@ -643,25 +650,33 @@ def workspace(user: Actor, db: DB):
         if staff
         else [],
         "events": db.scalars(
-            select(Audit).order_by(Audit.created_at.desc()).limit(150)
+            select(Audit)
+            .where(
+                True
+                if user.role == "super_admin"
+                else Audit.description.startswith("Staff note · ")
+            )
+            .order_by(Audit.created_at.desc())
+            .limit(150)
         ).all()
         if staff
         else [],
         "tickets": db.scalars(select(Ticket).order_by(Ticket.created_at.desc())).all()
         if staff
         else [],
-        "runs": [
-            {
-                "mode": t.mode,
-                "channel": t.channel,
-                "ms": t.latency_ms,
-                "created_at": t.created_at,
-                "tokens": t.tokens,
-                "reference": t.reference,
-                "citations": len(t.citations),
-            }
-            for t in db.scalars(
-                select(Turn).order_by(Turn.created_at.desc()).limit(100)
+        "outbox": [
+            dict(
+                id=n.id,
+                owner=n.owner,
+                created_at=n.created_at,
+                email_status=n.email_status,
+                reference=n.reference,
+            )
+            for n in db.scalars(
+                select(Notification)
+                .where(Notification.email_status.is_not(None))
+                .order_by(Notification.created_at.desc())
+                .limit(50)
             )
         ]
         if staff

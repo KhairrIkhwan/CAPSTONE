@@ -23,6 +23,8 @@ from . import (
     guest,
     integrations,
     library,
+    mailer,
+    operations,
     payments,
     renewals,
     retrieval,
@@ -93,6 +95,7 @@ app.add_middleware(
 for module in [
     auth,
     tuition,
+    operations,
     payments,
     library,
     integrations,
@@ -178,6 +181,7 @@ def config():
     """Expose enabled feature flags so the browser can show available options."""
     return {
         "demo": demo_enabled,
+        "mail": mailer.mode(),
         "oidc": auth.oidc_enabled,
         "engine": retrieval.provider,
         "stripe": tuition.stripe_enabled(),

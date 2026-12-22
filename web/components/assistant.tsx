@@ -126,7 +126,7 @@ export default function Assistant({
         {previous}
         {!items.length && (
           <div className="intro">
-            <Sparkles className="text-primary mx-auto" size={38} />
+            <img alt="Milo, the EduFlow assistant" className="mx-auto milo" src="/milo.webp" width="98" height="98" />
             <h2>How can I help with tuition?</h2>
             <p>
               Ask in English or Bahasa Melayu. Review the details before

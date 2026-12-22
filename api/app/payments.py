@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from .auth import Actor, User, origin
 from .db import DB, now
-from .models import Enrolment, Payment, PaymentEvent
+from .models import Enrolment, EnrolmentItem, Payment, PaymentEvent
 from .receipts import render_receipt
 from .renewals import schedule_payment_test
 from .tuition import (
@@ -51,13 +51,31 @@ def transition(db, e, p, status, event, *, seed=False):
     if status == "CONFIRMED":
         p.status = "PAID"
         e.confirmed = p.paid_at = now()
+        if e.renewal_of:
+            previous = row(db, Enrolment, e.renewal_of, True)
+            check(
+                previous.status == "CONFIRMED", "Original subscription is unavailable."
+            )
+            previous.status = "COMPLETED"
+            db.add_all(
+                EnrolmentItem(enrolment=e.id, slot=c["id"])
+                for c in e.snapshot["classes"]
+            )
+            audit(
+                db,
+                db.get(User, e.owner),
+                previous.reference,
+                "Renewed as " + e.reference,
+            )
         if not seed:
             schedule_payment_test(db, e)
         message = f"Payment received · RM {e.amount} · Enrolment confirmed"
     else:
         p.status = status
-        message = status.replace("_", " ").capitalize() + " · Seats released"
-    notify(db, e, e.reference + " · " + message)
+        message = status.replace("_", " ").capitalize() + (
+            " · Original classes unchanged" if e.renewal_of else " · Seats released"
+        )
+    notify(db, e, e.reference + " · " + message, email=not seed)
     audit(db, db.get(User, e.owner), e.reference, message)
 
 

@@ -67,6 +67,8 @@ def profile(u: User):
         "email": u.email,
         "role": u.role,
         "telegram": bool(u.telegram_id),
+        "enabled": u.enabled,
+        "verified": u.verified,
     }
 
 

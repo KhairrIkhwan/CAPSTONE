@@ -52,7 +52,7 @@ export default function ParentChat({
   const selected = data?.enrolments.find((e) => e.reference === reference);
   return (
     <main className="min-h-screen p-4 sm:p-10 max-w-6xl mx-auto space-y-4">
-      <header className="row flex-wrap gap-2">
+      <header className="row flex-wrap gap-2 chat-head">
         <div>
           <h1>EduFlow tuition chat</h1>
           <p>

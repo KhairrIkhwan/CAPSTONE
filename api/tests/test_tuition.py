@@ -2011,3 +2011,182 @@ def test_payment_automatically_schedules_only_one_demo_reminder(monkeypatch):
     ref = book(c, year=2)["reference"]
     assert c.post(A + f"payments/{ref}/simulate?fail=true").is_success
     assert not check_rows()
+
+
+def test_renewal_keeps_one_seat_and_paid_time(monkeypatch):
+    from app import renewals
+
+    monkeypatch.setenv("DEMO_PAYMENT_REMINDERS", "false")
+    parent, other, staff = login(), login(), login("admin")
+    original = book(parent, year=1)
+    ref = original["reference"]
+    assert parent.post(A + f"payments/{ref}/simulate").is_success
+
+    def seats():
+        slot = original["snapshot"]["classes"][0]["id"]
+        return next(
+            c["available"] for c in workspace(parent)["classes"] if c["id"] == slot
+        )
+
+    before = seats()
+    path = A + f"renewals/{ref}/reserve"
+    plan = next(p for p in workspace(parent)["plans"] if p["name"] == "Plus")
+    payload = {"plan": plan["id"], "amount": plan["price"]}
+    assert other.post(path, json=payload).status_code == 404
+    assert staff.post(path, json=payload).status_code == 403
+    assert parent.post(path, json={**payload, "amount": 1}).status_code == 409
+    first = parent.post(path, json=payload).json()
+    assert parent.post(path, json=payload).json()["id"] == first["id"]
+    assert seats() == before
+    assert staff.post(A + f"enrolments/{ref}/complete").status_code == 409
+    assert parent.post(A + "enrolments/" + first["reference"] + "/cancel").is_success
+    assert seats() == before
+    second = parent.post(path, json=payload).json()
+    assert second["id"] != first["id"]
+    assert parent.post(A + "payments/" + second["reference"] + "/simulate").is_success
+    assert seats() == before
+    assert parent.post(path, json=payload).status_code == 409
+    with Session(engine) as db:
+        old = db.get(Enrolment, original["id"])
+        new = db.get(Enrolment, second["id"])
+        assert old.status == "COMPLETED"
+        assert new.status == "CONFIRMED" and new.amount == plan["price"]
+        assert new.term_start == renewals.period_end(old.confirmed)
+        assert renewals.active(new, new.term_start + timedelta(days=26))
+        assert not renewals.active(new, renewals.period_end(new.term_start))
+
+
+def test_branded_email_and_any_parent_reminder(monkeypatch):
+    from app import mailer, renewals
+    from app.models import Notification
+
+    monkeypatch.setenv("SMTP_HOST", "mailpit")
+    monkeypatch.setenv("SMTP_FROM", "test@eduflow.invalid")
+    sent = []
+
+    class Inbox:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def send_message(self, msg):
+            sent.append(msg)
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", Inbox)
+    parent, other, admin = login(), login(), login("admin")
+    me = parent.get(A + "auth/me").json()
+    path = A + "parents/" + me["id"] + "/remind"
+    body = {"message": "Hi <test> & family"}
+    assert other.post(path, json=body).status_code == 403
+    assert (
+        admin.post(path, json={**body, "email": "someone@example.org"}).status_code
+        == 422
+    )
+    assert admin.post(path, json=body).is_success
+    assert workspace(parent)["notifications"][0]["message"] == body["message"]
+    assert not workspace(other)["notifications"]
+    with Session(engine) as db:
+        renewals.deliver(db, now(), Notification)
+    notice = next(m for m in sent if m["To"] == me["email"])
+    assert "Hi &lt;test&gt; &amp; family" in notice.get_body(("html",)).get_content()
+    ref = book(parent, year=1)["reference"]
+    assert parent.post(A + f"payments/{ref}/simulate").is_success
+    assert admin.post(A + f"renewals/{ref}/notify").is_success
+    with Session(engine) as db:
+        renewals.deliver(db, now())
+    email = next(
+        m for m in sent if m["To"] == me["email"] and "Continue" in m["Subject"]
+    )
+    html = email.get_body(("html",)).get_content()
+    plain = email.get_body(("plain",)).get_content()
+    for p in workspace(parent)["plans"]:
+        assert p["name"] in plain and p["name"] in html
+        assert f"RM {p['price']:,}" in html
+    assert "/?renew=" + ref in html and "/?renew=" + ref in plain
+    assert any(part.get_content_type() == "image/png" for part in email.walk())
+
+
+def test_staff_comments_access_and_usage_reporting(monkeypatch):
+    from langchain_core.callbacks.manager import CallbackManager
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    from app import assistant, renewals
+
+    root, staff, parent = login("super_admin"), login("admin"), login()
+    data = {
+        "name": "Fresh account",
+        "email": secrets.token_hex(6) + "@example.org",
+        "role": "admin",
+        "password": secrets.token_hex(10),
+    }
+    assert staff.post(A + "users", json=data).status_code == 403
+    uid = root.post(A + "users", json=data).json()["id"]
+    client = TestClient(app, headers={"x-eduflow": "1"})
+    assert client.post(A + "auth/login", json=data).is_success
+    assert root.patch(
+        A + "users/" + uid, json={"name": "New name", "enabled": False}
+    ).is_success
+    assert client.get(A + "workspace").status_code == 401
+    assert root.patch(A + "users/" + uid, json={"enabled": True}).is_success
+    assert (
+        root.patch(
+            A + "users/" + root.get(A + "auth/me").json()["id"], json={"enabled": False}
+        ).status_code
+        == 409
+    )
+    assert staff.post(A + "activity/notes", json={"message": "Call Wed"}).is_success
+    assert not workspace(parent)["events"]
+    assert workspace(staff)["events"][0]["description"] == "Staff note · Call Wed"
+    assert all(
+        e["description"].startswith("Staff note · ") for e in workspace(staff)["events"]
+    )
+
+    def invoke(*args):
+        manager = CallbackManager.configure()
+        for run in manager.on_llm_start({"name": "mock"}, ["test"]):
+            message = AIMessage(
+                content="ok",
+                response_metadata={"model_name": "test-chat"},
+                usage_metadata={
+                    "input_tokens": 100,
+                    "output_tokens": 20,
+                    "total_tokens": 120,
+                    "input_token_details": {"cache_read": 40},
+                },
+            )
+            run.on_llm_end(LLMResult(generations=[[ChatGeneration(message=message)]]))
+        return {"result": dict(answer="ok", mode="answer", citations=[])}
+
+    monkeypatch.setattr(assistant.agent, "invoke", invoke)
+    assert say(parent, "what is tuition?").is_success
+    path = (
+        A + "activity/usage?month=" + now().astimezone(renewals.MYT).strftime("%Y-%m")
+    )
+    assert staff.get(path).status_code == parent.get(path).status_code == 403
+    rates = dict(model="test-chat", prompt=2, cached=1, output=10)
+    assert staff.post(A + "activity/rates", json=rates).status_code == 403
+    assert root.post(A + "activity/rates", json=rates).is_success
+    report = root.get(path).json()
+    run = next(
+        r
+        for r in report["runs"]
+        if r["owner"] == parent.get(A + "auth/me").json()["id"]
+    )
+    assert run["tokens"] == 120 and run["cost"] == pytest.approx(0.00036)
+    assert "question" not in run and "answer" not in run
+
+
+def test_smtp_test_filter_prevents_other_delivery(monkeypatch):
+    from app import mailer
+
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.org")
+    monkeypatch.setenv("SMTP_FROM", "sender@example.org")
+    monkeypatch.setenv("SMTP_TEST_RECIPIENT", "Tester@example.org")
+    assert mailer.send("other@example.org") == "test filter"
+    assert mailer.send("parent@demo.invalid") == "demo address"

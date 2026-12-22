@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import TypedDict
 
 from fastapi import APIRouter, HTTPException
+from langchain_core.callbacks import get_usage_metadata_callback
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -1123,11 +1124,21 @@ def respond(db, user, q, channel="web"):
         chat = Conversation(owner=user.id, title="Family tuition", state={})
         db.add(chat)
         db.flush()
-    outcome = agent.invoke(
-        {"user": user, "db": db, "q": q.strip(), "chat": chat, "channel": channel},
-        {"recursion_limit": 6},
-    )
-    result = conversation.localize(outcome["result"], outcome.get("language"))
+    # Include classification, retrieval generation and translation in one turn.
+    with get_usage_metadata_callback() as meter:
+        outcome = agent.invoke(
+            {"user": user, "db": db, "q": q.strip(), "chat": chat, "channel": channel},
+            {"recursion_limit": 6},
+        )
+        result = conversation.localize(outcome["result"], outcome.get("language"))
+    usage = {
+        model: {
+            "prompt": counts["input_tokens"],
+            "cached": (counts.get("input_token_details") or {}).get("cache_read", 0),
+            "output": counts["output_tokens"],
+        }
+        for model, counts in meter.usage_metadata.items()
+    }
     result = conversation.greet(result, q)
     turn = Turn(
         conversation=chat.id,
@@ -1138,7 +1149,9 @@ def respond(db, user, q, channel="web"):
         citations=result["citations"],
         reference=result.get("reference"),
         latency_ms=int(1000 * (time.perf_counter() - begin)),
-        tokens=result.get("tokens", 0),
+        tokens=sum(v["prompt"] + v["output"] for v in usage.values())
+        or result.get("tokens", 0),
+        usage=usage,
     )
     db.add(turn)
     commit(db)
@@ -1164,7 +1177,14 @@ def history(user: Actor, db: DB):
         .limit(60)
     ).all()[::-1]
     return {
-        "messages": turns,
+        "messages": [
+            {
+                c.name: getattr(t, c.name)
+                for c in Turn.__table__.columns
+                if c.name != "usage"
+            }
+            for t in turns
+        ],
         "confirm": chat.state.get("code")
         if chat.state.get("deadline", 0) > now().timestamp()
         else None,

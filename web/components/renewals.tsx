@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BellRing } from "lucide-react";
+import { BellRing, MessageCircle } from "lucide-react";
 import { api, type Data, type Run } from "@/lib/data";
 import { Button } from "./ui/button";
 
@@ -12,12 +12,14 @@ const localTime = (value: string) =>
 
 export default function Renewals({
   data,
+  renew,
   admin,
   demo,
   busy,
   run,
 }: {
   data: Data;
+  renew: (ref: string) => void;
   admin: boolean;
   demo: boolean;
   busy: boolean;
@@ -44,7 +46,7 @@ export default function Renewals({
   return (
     <section
       aria-label="Subscription renewals"
-      className="card overflow-hidden"
+      className="card overflow-hidden renewal-list"
     >
       <div className="tabletitle flex flex-wrap gap-3 items-center justify-between">
         <h2 className="flex gap-2 items-center">
@@ -65,8 +67,10 @@ export default function Renewals({
       <p className="px-5 pb-3 text-sm text-slate-600">
         {admin
           ? "Parents receive a portal notice and an email seven days before expiry. A manual reminder replaces the scheduled one."
-          : "Tell us your preference. Your current lessons stay the same and you won’t be charged automatically."}
-        {admin && demo && " Test reminders are listed separately. Check the scheduled time for each payment."}
+          : "Save a preference or review plans to renew. You only pay when you confirm checkout."}
+        {admin &&
+          demo &&
+          " Test reminders are listed separately. Check the scheduled time for each payment."}
       </p>
       <div className={admin ? "max-h-96 overflow-y-auto" : ""}>
         {!rows.length && (
@@ -135,6 +139,28 @@ export default function Renewals({
                         {r.notified ? "Send again" : "Send reminder"}
                       </Button>
                     )}
+                    {!r.test && !r.decision && (
+                      <Button asChild size="sm" variant="outline">
+                        <a
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          href={
+                            "https://wa.me/?text=" +
+                            encodeURIComponent(
+                              "Hello from EduFlow! Your monthly tuition plan ends on " +
+                                localTime(r.end) +
+                                " MYT. Sign in to your parent portal to review plans and renew: " +
+                                window.location.origin +
+                                "/?renew=" +
+                                r.reference,
+                            )
+                          }
+                        >
+                          <MessageCircle size={15} />
+                          WhatsApp draft
+                        </a>
+                      </Button>
+                    )}
                     {demo &&
                       !r.test &&
                       !items.some(
@@ -160,7 +186,11 @@ export default function Renewals({
                   </>
                 ) : (
                   <>
+                    <Button size="sm" onClick={() => renew(r.reference)}>
+                      Review plans & pay
+                    </Button>
                     <Button
+                      variant="outline"
                       disabled={r.decision === "continue"}
                       size="sm"
                       onClick={() => reply("continue")}
@@ -183,5 +213,111 @@ export default function Renewals({
         })}
       </div>
     </section>
+  );
+}
+
+export function ReviewRenewal({
+  data,
+  reference,
+  booked,
+}: {
+  data: Data;
+  reference: string;
+  booked: (ref: string) => Promise<void>;
+}) {
+  const original = data.enrolments.find((e) => e.reference === reference);
+  const [plan, setPlan] = useState(original?.snapshot.plan_id || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending =
+    original &&
+    data.enrolments.find(
+      (e) => e.renewal_of === original.id && e.status === "PENDING_PAYMENT",
+    );
+  if (pending)
+    return (
+      <div className="stack">
+        <p>A renewal for this booking is already awaiting payment.</p>
+        <Button onClick={() => booked(pending.reference)}>
+          Open payment · {pending.reference}
+        </Button>
+      </div>
+    );
+  if (!original || original.status !== "CONFIRMED")
+    return (
+      <p>
+        This subscription is unavailable. Check your parent account and current
+        enrolments.
+      </p>
+    );
+  const subjects = original.snapshot.classes.map(
+    (c) => data.classes.find((slot) => slot.id === c.id)?.subject,
+  );
+  const eligible = (p: Data["plans"][number]) =>
+    p.limit >= subjects.length &&
+    subjects.every((id) => id && p.subjects.includes(id));
+  const selected = data.plans.find((p) => p.id === plan && eligible(p));
+  const end = data.renewals.find((r) => r.reference === reference)?.end;
+  return (
+    <div className="stack">
+      <div>
+        <h2>
+          {original.snapshot.name} · {original.reference}
+        </h2>
+        <p>{original.snapshot.classes.map((c) => c.name).join(", ")}</p>
+      </div>
+      <p>
+        Keep these weekly classes for one more month
+        {end ? " starting " + localTime(end) + " MYT" : ""}. Choose a plan that
+        covers all current subjects.
+      </p>
+      {data.plans.map((p) => (
+        <button
+          className={"option " + (selected === p ? "picked" : "")}
+          key={p.id}
+          disabled={!eligible(p)}
+          aria-pressed={selected === p}
+          onClick={() => setPlan(p.id)}
+        >
+          <span>
+            {p.name} {p.id === original.snapshot.plan_id && "· Current"}
+            <em>
+              {eligible(p)
+                ? "Up to " + p.limit + " subjects"
+                : "Doesn’t cover these classes"}
+            </em>
+          </span>
+          <b>RM {p.price}</b>
+        </button>
+      ))}
+      {!data.plans.some(eligible) && (
+        <p>Please contact tuition support to change your class selection.</p>
+      )}
+      <Button
+        disabled={busy || !selected}
+        onClick={async () => {
+          if (!selected) return;
+          setBusy(true);
+          setError("");
+          try {
+            const booking = await api("renewals/" + reference + "/reserve", {
+              plan: selected.id,
+              amount: selected.price,
+            });
+            await booked(booking.reference);
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Continue to payment {selected && "· RM " + selected.price}
+      </Button>
+      <em>
+        Review and confirm payment on the next screen. No automatic charge.
+      </em>
+      {error && <p role="alert">{error}</p>}
+    </div>
   );
 }

@@ -2,6 +2,8 @@
 services:
   db:
     image: pgvector/pgvector:pg17
+    ports:
+      - "127.0.0.1:5434:5432"
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a database password}

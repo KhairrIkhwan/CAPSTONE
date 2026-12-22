@@ -30,7 +30,9 @@ import {
   Shield,
 } from "lucide-react";
 import { Brand, Login } from "@/components/account";
-import { Family, Overview, Records, Avatar } from "@/components/dashboard";
+import { Home } from "@/components/home";
+import { Accounts, ReminderForm, ActivityPanel } from "@/components/operations";
+import { Family, Records, Avatar } from "@/components/dashboard";
 import { Catalogue, Students } from "@/components/catalogue";
 import {
   Wizard,
@@ -40,14 +42,13 @@ import {
   CatalogueForm,
   Entry,
 } from "@/components/forms";
-import Renewals from "@/components/renewals";
+import Renewals, { ReviewRenewal } from "@/components/renewals";
 import Assistant from "@/components/assistant";
 import Guest from "@/components/guest";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import {
   api,
-  date,
   Config,
   Data,
   User,
@@ -76,6 +77,7 @@ export default function Page() {
   const [telegramLink, setTelegramLink] = useState("");
   const [linkSent, setLinkSent] = useState(false);
   const [linkError, setLinkError] = useState("");
+  const [recipient, setRecipient] = useState("");
   const [reference, setReference] = useState(""),
     [slot, setSlot] = useState<Slot>(),
     [child, setChild] = useState<Child>(),
@@ -104,7 +106,9 @@ export default function Page() {
         setInitialForm(authMode);
       }
       if (location.hash.startsWith("#telegram=")) {
-        const code = new URLSearchParams(location.hash.slice(1)).get("telegram");
+        const code = new URLSearchParams(location.hash.slice(1)).get(
+          "telegram",
+        );
         if (code && /^[A-Za-z0-9_-]{32}$/.test(code)) {
           localStorage.setItem("telegram-guest-link", code);
         } else {
@@ -120,24 +124,54 @@ export default function Page() {
         history.replaceState(null, "", "/");
         await api("auth/verify", { code });
       }
+      const params = new URLSearchParams(location.search);
+      const target =
+        params.get("renew") || params.get("pay") || params.get("success");
+      if (target && /^EF-[A-F0-9]{8}$/.test(target))
+        sessionStorage.setItem(
+          "email-target",
+          (params.has("renew") ? "renew:" : "pay:") + target,
+        );
+      if (params.has("inbox")) sessionStorage.setItem("email-target", "inbox");
+      const linkTarget = sessionStorage.getItem("email-target");
       const account = await api<User>("auth/me").catch(() => null);
       if (account) {
         const link = localStorage.getItem("telegram-guest-link");
-        const draft = link ? {transferred: false} : await api<{transferred: boolean}>("guest/claim", {}).catch(() => ({transferred: false}));
+        const draft = link
+          ? { transferred: false }
+          : await api<{ transferred: boolean }>("guest/claim", {}).catch(
+              () => ({ transferred: false }),
+            );
         if (link) setTelegramLink(link);
         await refresh();
-        if (draft.transferred || link || sessionStorage.getItem("continue-chat")) {
+        if (
+          draft.transferred ||
+          link ||
+          sessionStorage.getItem("continue-chat")
+        ) {
           setView("AI assistant");
           sessionStorage.removeItem("continue-chat");
         }
+      } else {
+        setUser(null);
+        if (linkTarget) {
+          setPortalForm(true);
+          setInitialForm("login");
+        }
       }
-      else setUser(null);
-      const params = new URLSearchParams(location.search);
-      const pay = params.get("pay") || params.get("success");
-      if (account && pay) {
-        setView("Payments");
-        show(pay);
-        window.history.replaceState(null, "", "/");
+      if (account && linkTarget) {
+        sessionStorage.removeItem("email-target");
+        history.replaceState(null, "", "/");
+        if (account.role !== "parent") {
+          setNotice("Open the link while signed in with the parent account.");
+        } else if (linkTarget === "inbox") {
+          open("Notifications");
+        } else {
+          const [kind, ref] = linkTarget.split(":");
+          setView(kind === "renew" ? "Enrolments" : "Payments");
+          if (kind === "renew") renew(ref);
+          else show(ref);
+        }
       }
     } catch (e) {
       setError((e as Error).message);
@@ -160,7 +194,10 @@ export default function Page() {
           setError("Unable to refresh. Reload to reconnect."),
         );
     };
-    const timer = setInterval(sync, config?.demo && user.role === "parent" ? 5000 : 30000);
+    const timer = setInterval(
+      sync,
+      config?.demo && user.role === "parent" ? 5000 : 30000,
+    );
     window.addEventListener("focus", sync);
     return () => {
       clearInterval(timer);
@@ -178,6 +215,14 @@ export default function Page() {
     setView(target);
     open("");
     window.scrollTo(0, 0);
+  }
+  function remind(id = "") {
+    setRecipient(id);
+    open("Remind parent");
+  }
+  function renew(ref: string) {
+    setReference(ref);
+    open("Review renewal");
   }
   function show(ref: string) {
     // Open an enrolment by its human-readable reference.
@@ -221,6 +266,7 @@ export default function Page() {
       await api("auth/logout", {});
     } finally {
       localStorage.setItem("signed-out", "1");
+      sessionStorage.removeItem("email-target");
       localStorage.removeItem("telegram-guest-link");
       location.replace("/");
     }
@@ -251,40 +297,88 @@ export default function Page() {
           <h1>Continue in Telegram</h1>
           {linkSent ? (
             <>
-              <p>Return to your original Telegram chat and tap Link my account. Then type /resume to continue booking.</p>
-              <Button onClick={() => {setTelegramLink(""); setView("AI assistant");}}>Open parent portal</Button>
+              <p>
+                Return to your original Telegram chat and tap Link my account.
+                Then type /resume to continue booking.
+              </p>
+              <Button
+                onClick={() => {
+                  setTelegramLink("");
+                  setView("AI assistant");
+                }}
+              >
+                Open parent portal
+              </Button>
             </>
           ) : (
             <>
-              <p>You are signed in as <strong>{user.email}</strong>. Link only if this is the intended parent account.</p>
+              <p>
+                You are signed in as <strong>{user.email}</strong>. Link only if
+                this is the intended parent account.
+              </p>
               {linkError && <p role="alert">{linkError}</p>}
-              {user.role === "parent" && !user.email.endsWith("@demo.invalid") &&
-                <Button disabled={busy} onClick={async () => {
-                  setBusy(true);
+              {user.role === "parent" &&
+                !user.email.endsWith("@demo.invalid") && (
+                  <Button
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api("telegram/guest-link", {
+                          code: telegramLink,
+                        });
+                        localStorage.removeItem("telegram-guest-link");
+                        setLinkSent(true);
+                      } catch (e) {
+                        setLinkError((e as Error).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Continue with this account
+                  </Button>
+                )}
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={async () => {
                   try {
-                    await api("telegram/guest-link", {code: telegramLink});
-                    localStorage.removeItem("telegram-guest-link");
-                    setLinkSent(true);
-                  } catch(e) {setLinkError((e as Error).message);}
-                  finally {setBusy(false);}
-                }}>Continue with this account</Button>}
-              <Button variant="outline" disabled={busy} onClick={async () => {
-                try {
-                  await api("auth/logout", {});
-                  location.replace(initialForm === "login" ? "/?auth=login" : "/?auth=register");
-                } catch(e) {setLinkError((e as Error).message);}
-              }}>Use another account</Button>
-              <button className="link" onClick={() => {
-                localStorage.removeItem("telegram-guest-link");
-                setTelegramLink("");
-              }}>Cancel Telegram linking</button>
+                    await api("auth/logout", {});
+                    location.replace(
+                      initialForm === "login"
+                        ? "/?auth=login"
+                        : "/?auth=register",
+                    );
+                  } catch (e) {
+                    setLinkError((e as Error).message);
+                  }
+                }}
+              >
+                Use another account
+              </Button>
+              <button
+                className="link"
+                onClick={() => {
+                  localStorage.removeItem("telegram-guest-link");
+                  setTelegramLink("");
+                }}
+              >
+                Cancel Telegram linking
+              </button>
             </>
           )}
         </section>
       </main>
     );
   if ((!user || !data) && portalForm)
-    return <Login config={config} initialRegister={initialForm === "register"} complete={() => location.replace("/")} />;
+    return (
+      <Login
+        config={config}
+        initialRegister={initialForm === "register"}
+        complete={() => location.replace("/")}
+      />
+    );
   if (!user || !data)
     return (
       <Guest
@@ -309,7 +403,7 @@ export default function Page() {
     ["Enrolments", Files],
     ["Payments", Wallet],
     ["AI assistant", Sparkles],
-    ["Knowledge base", LibraryBig],
+    [admin ? "Knowledge base" : "FAQ", LibraryBig],
     ["Support", Headphones],
     ["Activity", Activity],
     ["Accounts", Shield],
@@ -330,7 +424,11 @@ export default function Page() {
   return (
     <div
       className={
-        "shell " + (collapse ? "collapsed " : "") + (mobile ? "mobile" : "")
+        "shell " +
+        user.role +
+        " " +
+        (collapse ? "collapsed " : "") +
+        (mobile ? "mobile" : "")
       }
     >
       {mobile && (
@@ -401,7 +499,7 @@ export default function Page() {
               <Menu className="mobile-toggle" size={22} />
             </button>
             <span className="font-semibold text-ink">
-              {admin ? "Admin" : "Parent"} portal
+              {roles[user.role]} portal
             </span>
           </div>
           <div className="flex items-center gap-5">
@@ -444,10 +542,10 @@ export default function Page() {
         </header>
         {/* Select the dashboard panel from the current view and account role. */}
         <div className="content">
-          {(!home || admin) && (
+          {!home && (
             <div className="row heading">
               <div>
-                <h1>{home ? "Tuition overview" : view}</h1>
+                <h1>{view}</h1>
                 {view === "Catalogue" && (
                   <p>Weekly online lessons · Malaysia time (UTC+8)</p>
                 )}
@@ -458,7 +556,11 @@ export default function Page() {
                   </p>
                 )}
                 {view === "Payments" && (
-                  <p>Open a record to pay or download your receipt.</p>
+                  <p>
+                    {admin
+                      ? "Check payment status and download receipts."
+                      : "Open a record to pay or download your receipt."}
+                  </p>
                 )}
               </div>
               {!admin && ["Catalogue", "Enrolments"].includes(view) && (
@@ -471,6 +573,11 @@ export default function Page() {
                 <Button onClick={() => edit()}>
                   <Plus size={17} />
                   Add child
+                </Button>
+              )}
+              {admin && ["Students", "Enrolments"].includes(view) && (
+                <Button variant="outline" onClick={() => remind()}>
+                  Remind parent
                 </Button>
               )}
               {view === "Knowledge base" && admin && (
@@ -502,13 +609,31 @@ export default function Page() {
           )}
           {error && !modal && <p role="alert">{error}</p>}
           {/* Families and staff receive different home panels and staff-only tools. */}
-          {((home && !admin) || view === "Enrolments") && (
-            <Renewals data={data} admin={admin} demo={config.demo} busy={busy} run={run} />
+          {home && (
+            <Home
+              key={user.id}
+              {...familyProps}
+              admin={admin}
+              technical={superAdmin}
+              demo={config.demo}
+              mail={config.mail}
+              busy={busy}
+              run={run}
+              renew={renew}
+              remind={() => remind()}
+            />
           )}
-          {home && admin && <Overview data={data} go={go} show={show} />}
-          {!admin && (home || view === "Schedule") && (
-            <Family {...familyProps} full={!home} />
+          {view === "Enrolments" && (
+            <Renewals
+              data={data}
+              admin={admin}
+              demo={config.demo}
+              busy={busy}
+              run={run}
+              renew={renew}
+            />
           )}
+          {!admin && view === "Schedule" && <Family {...familyProps} full />}
           {(view === "Payments" || view === "Enrolments") && (
             <Records
               key={view}
@@ -518,7 +643,13 @@ export default function Page() {
             />
           )}
           {["Students", "My children"].includes(view) && (
-            <Students data={data} admin={admin} edit={edit} enrol={enrol} />
+            <Students
+              data={data}
+              admin={admin}
+              edit={edit}
+              enrol={enrol}
+              remind={remind}
+            />
           )}
           {view === "Catalogue" && (
             <Catalogue
@@ -541,7 +672,7 @@ export default function Page() {
               }}
             />
           )}
-          {view === "Knowledge base" && (
+          {(view === "Knowledge base" || view === "FAQ") && (
             <div className="cards">
               {articles.map((a) => (
                 <button
@@ -549,18 +680,25 @@ export default function Page() {
                   className="card stack p-6 text-left"
                   onClick={() => {
                     setArticle(a);
-                    open("Knowledge source");
+                    open(admin ? "Knowledge source" : "FAQ");
                   }}
                 >
                   <FileText className="text-primary" />
                   <h2>{a.title}</h2>
                   <p className="line-clamp-3">{a.body}</p>
                   <span className="link">
-                    Read source <ArrowRight size={15} />
+                    {admin ? "Read source" : "Read answer"}{" "}
+                    <ArrowRight size={15} />
                   </span>
                 </button>
               ))}
-              {!articles.length && <p>No published sources yet.</p>}
+              {!articles.length && (
+                <p>
+                  {admin
+                    ? "No published sources yet."
+                    : "No FAQs available yet."}
+                </p>
+              )}
             </div>
           )}
           {view === "AI assistant" && (
@@ -574,53 +712,12 @@ export default function Page() {
             />
           )}
           {view === "Activity" && admin && (
-            <>
-              <section className="card overflow-auto">
-                <h2 className="tabletitle">Assistant activity</h2>
-                <table>
-                  <thead>
-                    <tr>
-                      {[
-                        "Date",
-                        "Channel",
-                        "Action",
-                        "Sources",
-                        "Tokens",
-                        "Latency",
-                        "Reference",
-                      ].map((k) => (
-                        <th key={k}>{k}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.runs.map((r, i) => (
-                      <tr key={i}>
-                        <td>{date(r.created_at)}</td>
-                        <td>{r.channel}</td>
-                        <td>{r.mode}</td>
-                        <td>{r.citations}</td>
-                        <td>{r.tokens || "—"}</td>
-                        <td>{r.ms} ms</td>
-                        <td>{r.reference || "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-              <section className="card p-6">
-                <h2>Audit log</h2>
-                {data.events.map((e) => (
-                  <div key={e.id} className="border-b py-3 break-words">
-                    {e.reference} {e.description}
-                    <em>
-                      {data.users.find((u) => u.id === e.actor)?.name} ·{" "}
-                      {new Date(e.created_at).toLocaleString()}
-                    </em>
-                  </div>
-                ))}
-              </section>
-            </>
+            <ActivityPanel
+              technical={superAdmin}
+              data={data}
+              run={run}
+              busy={busy}
+            />
           )}
           {view === "Support" && admin && (
             <section className="card p-6">
@@ -658,36 +755,7 @@ export default function Page() {
             </section>
           )}
           {view === "Accounts" && superAdmin && (
-            <section className="card p-6">
-              {data.users.map((u) => (
-                <div className="row border-b py-3 flex-wrap" key={u.id}>
-                  <div>
-                    {u.name}
-                    <em>
-                      {u.email} · {roles[u.role]}
-                    </em>
-                  </div>
-                  {u.role !== "super_admin" &&
-                    !u.email.endsWith("@demo.invalid") && (
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          const role = u.role === "admin" ? "parent" : "admin";
-                          if (
-                            confirm("Change " + u.email + " to " + role + "?")
-                          )
-                            run(
-                              () => api("users/" + u.id, { role }, "PATCH"),
-                              "Role updated",
-                            );
-                        }}
-                      >
-                        Make {u.role === "admin" ? "parent" : "admin"}
-                      </Button>
-                    )}
-                </div>
-              ))}
-            </section>
+            <Accounts data={data} run={run} busy={busy} />
           )}
         </div>
       </main>
@@ -695,6 +763,26 @@ export default function Page() {
       {modal && (
         <Dialog title={modal} close={() => !busy && open("")}>
           <fieldset disabled={busy} className="min-w-0">
+            {modal === "Remind parent" && admin && (
+              <ReminderForm
+                parent={recipient}
+                mail={config.mail}
+                data={data}
+                run={run}
+                busy={busy}
+              />
+            )}
+            {modal === "Review renewal" && !admin && (
+              <ReviewRenewal
+                reference={reference}
+                data={data}
+                booked={async (ref) => {
+                  await refresh();
+                  setView("Payments");
+                  show(ref);
+                }}
+              />
+            )}
             {modal === "Settings" && (
               <div className="stack">
                 <h2>{user.name}</h2>
@@ -728,7 +816,9 @@ export default function Page() {
                   </div>
                 </dl>
                 <Button variant="outline" asChild>
-                  <a href="/chat" target="_blank" rel="noopener noreferrer">Open public tuition chat</a>
+                  <a href="/chat" target="_blank" rel="noopener noreferrer">
+                    Open public tuition chat
+                  </a>
                 </Button>
                 {config.telegram && (
                   <Button
@@ -809,7 +899,7 @@ export default function Page() {
               <CatalogueForm data={data} kind={kind} item={entry} run={run} />
             )}
             {modal === "Add source" && <ArticleForm run={run} />}
-            {modal === "Knowledge source" && article && (
+            {(modal === "Knowledge source" || modal === "FAQ") && article && (
               <div className="stack">
                 <h2>{article.title}</h2>
                 <p className="whitespace-pre-wrap">{article.body}</p>
@@ -854,7 +944,13 @@ export default function Page() {
                   <button
                     key={n.id}
                     className="result"
-                    onClick={() => (n.reference ? show(n.reference) : open(""))}
+                    onClick={() =>
+                      n.reference
+                        ? !admin && n.message.includes("Continue next month?")
+                          ? renew(n.reference)
+                          : show(n.reference)
+                        : open("")
+                    }
                   >
                     <Clock3 size={17} />
                     <span>

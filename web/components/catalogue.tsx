@@ -178,25 +178,35 @@ export function Students({
   admin,
   edit,
   enrol,
+  remind,
 }: {
   data: Data;
   admin: boolean;
   edit: (s: Child) => void;
   enrol: (s: Child) => void;
+  remind: (id: string) => void;
 }) {
   const [q, setQ] = useState("");
+  const parents = new Map(data.users.map((u) => [u.id, u]));
   return (
     <>
       {admin && (
         <input
-          placeholder="Find a student…"
+          type="search"
+          aria-label="Search families"
+          placeholder="Find a student, parent or email…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
       )}
       <div className="cards">
         {data.students
-          .filter((s) => s.name.toLowerCase().includes(q.toLowerCase()))
+          .filter((s) =>
+            [s.name, parents.get(s.owner)?.name, parents.get(s.owner)?.email]
+              .join(" ")
+              .toLowerCase()
+              .includes(q.trim().toLowerCase()),
+          )
           .map((s) => (
             <section className="card stack p-6" key={s.id}>
               <div className="flex gap-3 items-center">
@@ -207,7 +217,10 @@ export function Students({
                 </div>
               </div>
               {admin && (
-                <p>Parent · {data.users.find((u) => u.id === s.owner)?.name}</p>
+                <div className="break-all">
+                  Parent · {parents.get(s.owner)?.name}
+                  <em>{parents.get(s.owner)?.email}</em>
+                </div>
               )}
               <p className="grow">
                 {data.enrolments
@@ -219,7 +232,16 @@ export function Students({
                 <Button variant="outline" onClick={() => edit(s)}>
                   Edit profile
                 </Button>
-                {!admin && <Button onClick={() => enrol(s)}>Enrol</Button>}
+                {admin ? (
+                  <Button
+                    disabled={!parents.get(s.owner)?.enabled}
+                    onClick={() => remind(s.owner)}
+                  >
+                    Remind parent
+                  </Button>
+                ) : (
+                  <Button onClick={() => enrol(s)}>Enrol</Button>
+                )}
               </div>
             </section>
           ))}

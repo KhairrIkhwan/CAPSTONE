@@ -1,2 +1,7 @@
-<!-- Compact browser icon using the EduFlow mark and book motif. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#524ae9"/><path fill="#fff" d="M4 15 20 7l16 8-16 8zm5 5 11 5.5L31 20v7l-11 6-11-6zm24 0 2-1v9h-2z"/></svg>
+<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="a" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#9983ff"/><stop offset=".6" stop-color="#5a42db"/><stop offset="1" stop-color="#3926a8"/></linearGradient></defs>
+<rect width="48" height="48" rx="14" fill="url(#a)"/>
+<path fill="white" d="M6 17 24 8l18 9-18 9z"/>
+<path fill="#fff" d="M10 23l12 6v10l-12-6z"/><path fill="#7ef6dd" d="M38 23l-12 6v10l12-6z"/>
+<path stroke="white" d="M40 18v10" stroke-width="2" stroke-linecap="round"/>
+</svg>

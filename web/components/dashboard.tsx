@@ -22,7 +22,6 @@ import {
 } from "lucide-react";
 import {
   Data,
-  Enrolment,
   Child,
   initials,
   money,
@@ -31,7 +30,8 @@ import {
   days,
   schedule,
 } from "@/lib/data";
-import { Illustration } from "./art";
+import { csv, downloadCsv, metrics, seats } from "@/lib/report";
+import { Milo } from "./milo";
 import { Button } from "./ui/button";
 
 /** Choose a familiar subject icon and color for class and plan cards. */
@@ -128,26 +128,7 @@ export function Records({
         String(e.amount),
       ]),
     ];
-    const blob = new Blob(
-      [
-        lines
-          .map((line) =>
-            line
-              .map(
-                (v) =>
-                  '"' + v.replace(/"/g, '""').replace(/^[=+@-]/, "'$&") + '"',
-              )
-              .join(","),
-          )
-          .join("\r\n"),
-      ],
-      { type: "text/csv" },
-    );
-    const el = document.createElement("a");
-    el.href = URL.createObjectURL(blob);
-    el.download = "eduflow.csv";
-    el.click();
-    URL.revokeObjectURL(el.href);
+    downloadCsv("eduflow", csv(lines));
   }
   return (
     <section className="card overflow-hidden">
@@ -238,11 +219,13 @@ export function Family({
   name,
   edit,
   enrol,
+  children,
   full = false,
 }: {
   name: string;
   edit: (c?: Child) => void;
   enrol: () => void;
+  children?: React.ReactNode;
   full?: boolean;
 } & ViewProps) {
   const items = schedule(data.enrolments);
@@ -252,7 +235,7 @@ export function Family({
     <>
       {!full && (
         <section className="hero">
-          <Illustration />
+          <Milo />
           <div className="relative">
             <h1>Welcome back, {name}!</h1>
             <p>
@@ -282,6 +265,7 @@ export function Family({
           </div>
         </section>
       )}
+      {children}
       {!!due.length && !full && (
         <button
           className="row card p-4 font-medium text-left"
@@ -395,25 +379,12 @@ export function Family({
 /** Summarize staff-visible enrolments and catalogue capacity for administrators. */
 export function Overview({ data, show, go }: ViewProps) {
   const confirmed = data.enrolments.filter((e) => e.status === "CONFIRMED");
+  const [students, active, pending, paid] = metrics(data);
   const cards = [
-    ["Students", data.students.length, Users, "purple"],
-    ["Active enrolments", confirmed.length, FileCheck2, "green"],
-    [
-      "Pending payments",
-      data.enrolments.filter((e) => e.status === "PENDING_PAYMENT").length,
-      Clock,
-      "orange",
-    ],
-    [
-      "Fees collected",
-      money(
-        data.payments
-          .filter((p) => p.status === "PAID")
-          .reduce((s, p) => s + p.amount, 0),
-      ),
-      Wallet,
-      "sky",
-    ],
+    ["Students", students, Users, "purple"],
+    ["Active enrolments", active, FileCheck2, "green"],
+    ["Pending payments", pending, Clock, "orange"],
+    ["Fees collected", money(paid), Wallet, "sky"],
   ] as const;
   return (
     <>
@@ -434,9 +405,7 @@ export function Overview({ data, show, go }: ViewProps) {
         <section className="card p-6 stack">
           <h2>Seats by subject</h2>
           {data.subjects.map((s) => {
-            const classes = data.classes.filter((c) => c.subject === s.id);
-            const total = classes.reduce((v, c) => v + c.capacity, 0),
-              held = total - classes.reduce((v, c) => v + c.available, 0);
+            const [held, total] = seats(data, s.id);
             return (
               <div className="flex items-center gap-3" key={s.id}>
                 <span className="min-w-32">{s.name}</span>
@@ -457,7 +426,7 @@ export function Overview({ data, show, go }: ViewProps) {
                 {p.name}
               </span>
               <b>
-                {confirmed.filter((e) => e.snapshot.plan === p.name).length}
+                {confirmed.filter((e) => e.snapshot.plan_id === p.id).length}
               </b>
             </div>
           ))}
